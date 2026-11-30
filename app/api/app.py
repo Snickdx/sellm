@@ -170,7 +170,13 @@ async def _app_lifespan(_app: FastAPI):
         print(f"✓ Schema migrate: {', '.join(rename_actions)}")
     SQLModel.metadata.create_all(conversation_store.engine)
     ensure_course_columns(conversation_store.engine)
+    from app.services.admin_group import ensure_admin_group
+
+    ensure_admin_group(conversation_store.engine)
     Path(os.getenv("STORAGE_RECORDINGS_DIR", "./storage/recordings")).mkdir(parents=True, exist_ok=True)
+    Path(os.getenv("STORAGE_SPRINT_REPORTS_DIR", "./storage/sprint_reports")).mkdir(
+        parents=True, exist_ok=True
+    )
     seed_info = seed_scenarios(engine=conversation_store.engine)
     print(
         f"✓ YAML scenarios loaded: {seed_info['loaded']} "

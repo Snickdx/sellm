@@ -53,3 +53,15 @@ facts:
   - campus_admin
   - student_seeker
   disclosure: when_relevant
+- id: SA-FEAT-006
+  statement: Listing lifecycle with allowed transitions (pending → verified → active/inactive; reject
+    and resubmit paths) so status flags and visibility stay consistent.
+  category: feature
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - campus_admin
+  - landlord
+  disclosure: when_relevant

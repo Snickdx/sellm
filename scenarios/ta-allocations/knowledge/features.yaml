@@ -36,3 +36,14 @@ facts:
     verify/change.
   known_by: *id001
   disclosure: when_relevant
+- id: TA-FEAT-005
+  statement: Auto-allocation of a TA to a course under a named selection policy (experience-first, least-loaded,
+    or round-robin) while still enforcing hard hour and budget caps.
+  category: feature
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - hod
+  disclosure: when_relevant

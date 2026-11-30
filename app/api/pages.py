@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from sqlmodel import Session, select
 
 from app.db import configure_engine, get_engine
-from app.models.exit import ExitInterviewSession, GroupClaim, Team, TeamMember
+from app.models.exit import ExitInterviewSession, GroupClaim, InterviewParticipant, Team, TeamMember
 from app.ops.policy import policy_document
 from app.settings import get_settings
 from app.storage.conversation_store import ROLE_ADMIN, normalize_role
@@ -19,6 +19,7 @@ router = APIRouter(tags=["pages"])
 
 ADMIN_VIEW_REDIRECTS = {
     "users": "/admin/users",
+    "transcripts": "/admin/transcripts",
     "roster": "/admin/roster",
     "teams": "/admin/teams",
     "tokens": "/admin/tokens",
@@ -70,6 +71,44 @@ def _is_admin(user) -> bool:
     if not user:
         return False
     return _role(user) == ROLE_ADMIN or bool(getattr(user, "is_admin", False))
+
+
+def _team_label(db: Session, team: Team) -> str:
+    claim = db.exec(select(GroupClaim).where(GroupClaim.team_id == team.id)).first()
+    if claim and (claim.name or "").strip():
+        return claim.name.strip()
+    name = (team.name or "").strip()
+    if name and name != team.id:
+        return name
+    return "Your group"
+
+
+def _exit_session_rows(db: Session, team_id: str) -> list[dict[str, Any]]:
+    rows = list(
+        db.exec(
+            select(ExitInterviewSession)
+            .where(ExitInterviewSession.team_id == team_id)
+            .order_by(ExitInterviewSession.created_at.desc())
+        ).all()
+    )
+    session_ids = [r.id for r in rows]
+    by_session: dict[str, list[InterviewParticipant]] = {sid: [] for sid in session_ids}
+    if session_ids:
+        for p in db.exec(
+            select(InterviewParticipant)
+            .where(InterviewParticipant.session_id.in_(session_ids))  # type: ignore[attr-defined]
+            .order_by(InterviewParticipant.turn_order)
+        ).all():
+            by_session.setdefault(p.session_id, []).append(p)
+    return [
+        {
+            "id": r.id,
+            "status": r.status,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "participant_names": [p.display_name for p in by_session.get(r.id, []) if p.display_name],
+        }
+        for r in rows
+    ]
 
 
 def _base_ctx(request: Request, page: str, **extra: Any) -> dict[str, Any]:
@@ -355,7 +394,7 @@ async def exit_hub(request: Request):
         for m in memberships:
             team = db.get(Team, m.team_id)
             if team:
-                teams.append({"id": team.id, "name": team.name})
+                teams.append({"id": team.id, "name": _team_label(db, team)})
         if teams:
             team_id = teams[0]["id"]
             team = db.get(Team, team_id)
@@ -364,22 +403,7 @@ async def exit_hub(request: Request):
                 claim = db.exec(select(GroupClaim).where(GroupClaim.team_id == team.id)).first()
                 if claim and claim.member_names:
                     interviewee_names = list(claim.member_names)
-            rows = list(
-                db.exec(
-                    select(ExitInterviewSession)
-                    .where(ExitInterviewSession.team_id == team_id)
-                    .order_by(ExitInterviewSession.created_at.desc())
-                ).all()
-            )
-            sessions = [
-                {
-                    "id": r.id,
-                    "status": r.status,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
-                    "participant_names": [],
-                }
-                for r in rows
-            ]
+            sessions = _exit_session_rows(db, team_id)
     return _render(
         request,
         "exit.html",
@@ -422,27 +446,12 @@ async def exit_team_page(request: Request, team_id: str):
         for m in memberships:
             t = db.get(Team, m.team_id)
             if t:
-                teams.append({"id": t.id, "name": t.name})
+                teams.append({"id": t.id, "name": _team_label(db, t)})
         interviewee_names = list(team.participant_names or [])
         claim = db.exec(select(GroupClaim).where(GroupClaim.team_id == team.id)).first()
         if claim and claim.member_names:
             interviewee_names = list(claim.member_names)
-        rows = list(
-            db.exec(
-                select(ExitInterviewSession)
-                .where(ExitInterviewSession.team_id == team_id)
-                .order_by(ExitInterviewSession.created_at.desc())
-            ).all()
-        )
-        sessions = [
-            {
-                "id": r.id,
-                "status": r.status,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-                "participant_names": [],
-            }
-            for r in rows
-        ]
+        sessions = _exit_session_rows(db, team_id)
         if session_id:
             session = db.get(ExitInterviewSession, session_id)
             if session and session.team_id != team_id:
@@ -460,7 +469,7 @@ async def exit_team_page(request: Request, team_id: str):
         _base_ctx(
             request,
             "exit",
-            teams=teams or [{"id": team_id, "name": team_id}],
+            teams=teams or [{"id": team_id, "name": "Your group"}],
             team_id=team_id,
             sessions=sessions,
             interviewee_names=interviewee_names,
@@ -508,6 +517,7 @@ def _admin_workspace(request: Request, view: str):
         return deny
     page = {
         "users": "admin_users",
+        "transcripts": "admin_transcripts",
         "roster": "admin_roster",
         "teams": "admin_teams",
         "tokens": "admin_tokens",
@@ -524,6 +534,11 @@ def _admin_workspace(request: Request, view: str):
 @router.get("/admin/users")
 async def admin_users(request: Request):
     return _admin_workspace(request, "users")
+
+
+@router.get("/admin/transcripts")
+async def admin_transcripts(request: Request):
+    return _admin_workspace(request, "transcripts")
 
 
 @router.post("/admin/users")
@@ -551,6 +566,9 @@ async def admin_users_create(
         )
     except ValueError as exc:
         return RedirectResponse(url=f"/admin/users?error={exc}", status_code=303)
+    from app.services.admin_group import ensure_admin_group
+
+    ensure_admin_group(store.engine)
     return RedirectResponse(url="/admin/users?ok=Created", status_code=303)
 
 
@@ -587,6 +605,9 @@ async def admin_user_update(
         token_limit=token_limit,
         tokens_used=0 if reset_tokens else None,
     )
+    from app.services.admin_group import ensure_admin_group
+
+    ensure_admin_group(store.engine)
     # username field is display-only for now (store has no rename helper)
     _ = username
     return RedirectResponse(url=f"/admin/users/{user_id}?ok=Saved", status_code=303)

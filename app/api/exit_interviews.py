@@ -43,10 +43,12 @@ from app.models.exit import (
     RepoIndexStatus,
     RepositorySubmission,
     ReviewStatus,
+    SprintReportStatus,
     Team,
     VoiceRoom,
     VoiceUtterance,
 )
+from app.services.sprint_report_store import get_bundle
 
 router = APIRouter(tags=["exit-interviews"])
 
@@ -245,11 +247,21 @@ def create_exit_session(
     names = _normalize_participant_names(raw_names)
     slot_ids = [_slot_user_id(i) for i in range(len(names))]
 
+    sprint_bundle = get_bundle(db, team.id)
+    if sprint_bundle is None or sprint_bundle.status != SprintReportStatus.ready.value:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload and parse all 3 sprint report PDFs on the Group page before starting",
+        )
+    sprint_facts = sprint_bundle.facts_json or {}
+
     plan = generate_question_plan(
         participant_user_ids=slot_ids,
         index=repo.index_json,
         questions_per_student=body.questions_per_student,
         scenario_slug=team.scenario_slug,
+        sprint_facts=sprint_facts,
+        participant_names=names,
     )
 
     session = ExitInterviewSession(

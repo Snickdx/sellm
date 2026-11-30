@@ -8,6 +8,13 @@ def _login(client, username, password):
     return {"Authorization": f"Bearer {token}"}
 
 
+def _seed_sprints(client, team_id: str, owner: str = "Alex Rivera"):
+    import app.api.app as app_module
+    from tests.helpers_sprint_reports import seed_sprint_bundle
+
+    seed_sprint_bundle(app_module.conversation_store.engine, team_id, owners=[owner])
+
+
 def test_admin_team_setup_student_starts_without_names(client):
     """Admin configures group details; student starts interview with no name form."""
     admin = _login(client, "instructor", "instructor-dev")
@@ -30,6 +37,7 @@ def test_admin_team_setup_student_starts_without_names(client):
     assert body["participant_names"] == ["Alex Rivera", "Jordan Lee"]
     assert body["repository"]["index_status"] == "ready", body["repository"]
     assert body["repository"]["commit_sha"] == SHA
+    _seed_sprints(client, team_id, owner="Alex Rivera")
 
     mine = client.get("/api/me/teams", headers=student)
     assert mine.status_code == 200
@@ -152,6 +160,7 @@ def test_student_group_settings_and_named_interview(client):
     assert setup.status_code == 200, setup.text
     assert setup.json()["team"]["name"] == "Student Group"
     assert setup.json()["repository"]["index_status"] == "ready"
+    _seed_sprints(client, team_id, owner="Alex Rivera")
 
     created = client.post(
         f"/api/teams/{team_id}/exit-session",
@@ -186,6 +195,7 @@ def test_student_can_delete_own_exit_session(client):
     )
     assert team.status_code == 201, team.text
     team_id = team.json()["id"]
+    _seed_sprints(client, team_id, owner="Alex")
 
     # Add studentb as teammate so they can see the session but not delete it.
     member = client.put(

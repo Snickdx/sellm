@@ -29,6 +29,8 @@
   let selectedUserId = null;
   let selectedUserIds = new Set();
   let selectedConversationId = null;
+  let selectedTranscriptGroup = null;
+  let selectedTranscriptUserId = null;
   let selectedTeamId = null;
   let selectedRosterId = null;
   let scenariosCache = null;
@@ -64,22 +66,47 @@
 
   const VIEW_PATHS = {
     users: "/admin/users",
+    transcripts: "/admin/transcripts",
     roster: "/admin/roster",
     teams: "/admin/teams",
     tokens: "/admin/tokens",
     appkeys: "/admin/app-keys",
     defaults: "/admin/defaults",
   };
+  const ADMIN_VIEWS = Object.keys(VIEW_PATHS);
 
   function viewFromPath(pathname) {
     const p = (pathname || "").replace(/\/+$/, "") || "/";
     if (p === "/admin" || p === "/admin/users") return "users";
+    if (p === "/admin/transcripts") return "transcripts";
     if (p === "/admin/roster") return "roster";
     if (p === "/admin/teams") return "teams";
     if (p === "/admin/tokens") return "tokens";
     if (p === "/admin/app-keys") return "appkeys";
     if (p === "/admin/defaults") return "defaults";
     return null;
+  }
+
+  function transcriptsUrl({ group, userId, chatId } = {}) {
+    const params = new URLSearchParams();
+    const g = group ?? selectedTranscriptGroup;
+    const uid = userId ?? selectedTranscriptUserId;
+    const cid = chatId ?? selectedConversationId;
+    if (g) params.set("group", g);
+    if (uid) params.set("user", String(uid));
+    if (cid) params.set("chat", cid);
+    const qs = params.toString();
+    return qs ? `/admin/transcripts?${qs}` : "/admin/transcripts";
+  }
+
+  function readTranscriptQuery() {
+    const params = new URLSearchParams(window.location.search);
+    const group = (params.get("group") || "").trim();
+    const user = Number(params.get("user") || 0);
+    const chat = (params.get("chat") || "").trim();
+    if (group) selectedTranscriptGroup = group;
+    if (user) selectedTranscriptUserId = user;
+    if (chat) selectedConversationId = chat;
   }
 
   const embedded = Boolean(adminShell?.dataset?.embedded);
@@ -114,6 +141,42 @@
   function fmtTokens(n) {
     const v = Number(n) || 0;
     return v.toLocaleString();
+  }
+
+  function budgetLevel(used, limit) {
+    const lim = Number(limit) || 0;
+    const u = Number(used) || 0;
+    if (lim <= 0) return "none";
+    const pctUsed = (u / lim) * 100;
+    if (pctUsed >= 100) return "empty";
+    if (pctUsed >= 85) return "low";
+    if (pctUsed >= 65) return "warn";
+    return "ok";
+  }
+
+  function budgetMeterMarkup(used, limit, { compact = false, label = "" } = {}) {
+    const lim = Number(limit) || 0;
+    const u = Math.max(0, Number(used) || 0);
+    if (lim <= 0) {
+      return `<div class="budget-meter budget-meter-inline${compact ? " compact" : ""}" data-level="none">
+        <div class="budget-meter-top">
+          ${label ? `<span class="budget-meter-title">${escapeHtml(label)}</span>` : ""}
+          <span class="budget-meter-stats">${fmtTokens(u)} used · no limit</span>
+        </div>
+      </div>`;
+    }
+    const pctUsed = Math.min(100, Math.max(0, (u / lim) * 100));
+    const level = budgetLevel(u, lim);
+    const remaining = Math.max(0, lim - u);
+    return `<div class="budget-meter budget-meter-inline${compact ? " compact" : ""}" data-level="${level}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pctUsed)}" aria-valuetext="${Math.round(pctUsed)}% of budget used" aria-label="${escapeAttr(label || "Token budget")}">
+      <div class="budget-meter-top">
+        ${label ? `<span class="budget-meter-title">${escapeHtml(label)}</span>` : `<span class="budget-meter-pct">${Math.round(pctUsed)}%</span>`}
+        <span class="budget-meter-stats">${fmtTokens(remaining)} left · ${fmtTokens(u)} / ${fmtTokens(lim)}</span>
+      </div>
+      <div class="budget-meter-track">
+        <div class="budget-meter-fill" style="width:${pctUsed.toFixed(1)}%"></div>
+      </div>
+    </div>`;
   }
 
   function setStatus(el, msg, kind = "") {
@@ -173,21 +236,32 @@
     if (!adminShell) return;
     adminShell.classList.toggle("with-list", mode === "list");
     adminShell.classList.toggle("users-wide", mode === "users");
+    adminShell.classList.toggle("transcripts-wide", mode === "transcripts");
     const fab = document.getElementById("createTeamFab");
     if (fab) fab.hidden = mode !== "list";
   }
 
   function syncViewTabs() {
-    document.querySelectorAll("[data-view]").forEach((b) => {
+    document.querySelectorAll("#adminShell [data-view]").forEach((b) => {
       const on = b.dataset.view === view;
       b.classList.toggle("active", on);
       if (b.getAttribute("role") === "tab") b.setAttribute("aria-selected", on ? "true" : "false");
     });
   }
 
-  function setView(next) {
+  function setView(next, { group = null, preserveTranscript = false } = {}) {
     view = next;
-    selectedConversationId = null;
+    if (view !== "transcripts") {
+      selectedConversationId = null;
+      selectedTranscriptGroup = null;
+      selectedTranscriptUserId = null;
+    } else if (!preserveTranscript) {
+      selectedConversationId = null;
+      selectedTranscriptUserId = null;
+      selectedTranscriptGroup = group || selectedTranscriptGroup;
+    } else if (group) {
+      selectedTranscriptGroup = group;
+    }
     if (view !== "teams") {
       selectedTeamId = null;
       closeTeamCreateModal();
@@ -195,34 +269,36 @@
     if (view !== "roster") {
       selectedRosterId = null;
     }
+    if (view !== "users") {
+      closeUserDetailModal();
+    }
     syncViewTabs();
-    const dest = VIEW_PATHS[view] || "/admin/users";
-    if (location.pathname !== dest) {
+    const dest =
+      view === "transcripts"
+        ? transcriptsUrl({ group: selectedTranscriptGroup })
+        : VIEW_PATHS[view] || "/admin/users";
+    if (`${location.pathname}${location.search}` !== dest) {
       history.replaceState(null, "", dest);
     }
     closeNav();
     render();
   }
 
-  function openNav() {
-    if (!adminShell) return;
-    adminShell.classList.add("nav-open");
-    document.getElementById("navToggle")?.setAttribute("aria-expanded", "true");
+  function openGroupTranscripts(groupName) {
+    selectedTranscriptGroup = (groupName || "").trim() || "(ungrouped)";
+    selectedTranscriptUserId = null;
+    selectedConversationId = null;
+    setView("transcripts", { group: selectedTranscriptGroup, preserveTranscript: true });
   }
 
   function closeNav() {
-    if (!adminShell) return;
-    adminShell.classList.remove("nav-open");
-    document.getElementById("navToggle")?.setAttribute("aria-expanded", "false");
+    /* Course side nav is owned by shell-nav.js; no admin-local drawer. */
   }
 
   function bindNav() {
-    document.querySelectorAll("[data-view]").forEach((btn) => {
+    document.querySelectorAll("#adminShell [data-view]").forEach((btn) => {
       btn.addEventListener("click", () => setView(btn.dataset.view));
     });
-    document.getElementById("navToggle")?.addEventListener("click", openNav);
-    document.getElementById("navClose")?.addEventListener("click", closeNav);
-    document.getElementById("navBackdrop")?.addEventListener("click", closeNav);
   }
 
   async function loadUsers(group) {
@@ -845,7 +921,8 @@
                   <input class="u-budget" data-id="${u.id}" type="number" min="0" value="${u.token_limit}" style="width:100px;" />
                   ${u.budget_is_override ? '<span class="badge override">override</span>' : '<span class="badge inherit">role</span>'}
                 </div>
-                <div class="meta" style="font-size:11px;color:#64748b;">used ${fmtTokens(u.tokens_used)} · role ${fmtTokens(u.role_token_limit)}</div>
+                ${budgetMeterMarkup(u.tokens_used, u.token_limit, { compact: true })}
+                <div class="meta" style="font-size:11px;color:#64748b;">role default ${fmtTokens(u.role_token_limit)}</div>
               </div>
             </td>
             <td>
@@ -853,7 +930,7 @@
                 <button type="button" class="btn-xs primary u-save" data-id="${u.id}">Save</button>
                 <button type="button" class="btn-xs u-reset" data-id="${u.id}" title="Reset mode, LLM, and budget to role defaults">Reset</button>
                 <button type="button" class="btn-xs u-reset-pw" data-id="${u.id}" title="Generate a new password (shown once)">Password</button>
-                <button type="button" class="btn-xs u-edit" data-id="${u.id}">More</button>
+                <button type="button" class="btn-xs u-transcripts" data-id="${u.id}" data-group="${escapeAttr(u.group_name || "(ungrouped)")}">Transcripts</button>
               </div>
             </td>
           </tr>`;
@@ -965,12 +1042,9 @@
       });
     });
 
-    tableBody.querySelectorAll(".u-edit").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        selectedUserId = Number(btn.dataset.id);
-        selectedConversationId = null;
-        paintUsersTable();
-        await openUserDetailModal(selectedUserId);
+    tableBody.querySelectorAll(".u-transcripts").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openGroupTranscripts(btn.dataset.group || "(ungrouped)");
       });
     });
   }
@@ -1070,9 +1144,7 @@
     host.innerHTML = `<p class="status">Loading…</p>`;
     try {
       const user = await api(`/api/admin/users/${userId}`);
-      const convos = await api(`/api/admin/users/${userId}/conversations`);
-      if (modalTitle) modalTitle.textContent = `${user.username} · notes & transcripts`;
-      if (!selectedConversationId && convos.length) selectedConversationId = convos[0].id;
+      if (modalTitle) modalTitle.textContent = `${user.username} · notes`;
       host.innerHTML = `
         <div class="user-detail-shell">
           <div class="user-detail-form">
@@ -1094,16 +1166,10 @@
               <button type="button" class="btn btn-secondary" id="resetTokensBtn">Reset tokens used</button>
               <button type="button" class="btn btn-secondary" id="resetDefaultsBtn">Reset mode/LLM/budget to role</button>
               <button type="button" class="btn btn-secondary" id="clearGroupBtn">Clear group</button>
+              <button type="button" class="btn btn-secondary" id="openTranscriptsBtn">Open transcripts</button>
               <button type="button" class="btn btn-secondary" id="closeEditorBtn">Close</button>
             </div>
             <div id="userStatus" class="status"></div>
-          </div>
-          <div class="user-detail-transcripts">
-            <h3>Transcripts (${convos.length})</h3>
-            <div class="transcript-master-detail">
-              <div id="convoList" class="transcript-master"></div>
-              <div id="transcriptPanel" class="transcript-detail"></div>
-            </div>
           </div>
         </div>
       `;
@@ -1164,52 +1230,38 @@
           setStatus(status, e.message, "err");
         }
       });
+      document.getElementById("openTranscriptsBtn")?.addEventListener("click", () => {
+        selectedUserId = null;
+        closeUserDetailModal();
+        openGroupTranscripts(user.group_name || "(ungrouped)");
+      });
       document.getElementById("closeEditorBtn").addEventListener("click", () => {
         selectedUserId = null;
         closeUserDetailModal();
         paintUsersTable();
       });
-
-      const convoList = document.getElementById("convoList");
-      const transcriptPanel = document.getElementById("transcriptPanel");
-      if (!convos.length) {
-        convoList.innerHTML = `<p class="meta" style="font-size:12px;color:#64748b;padding:14px;">No conversations yet.</p>`;
-        if (transcriptPanel) {
-          transcriptPanel.innerHTML = `<div class="empty-transcript">No transcripts for this user.</div>`;
-        }
-      } else {
-        convos.forEach((c) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "convo-item" + (c.id === selectedConversationId ? " active" : "");
-          btn.innerHTML = `
-            <div class="name">${escapeHtml(c.title || "Untitled")}</div>
-            <div class="meta">${escapeHtml(c.scenario_slug || "no scenario")} · ${c.message_count} msgs · ${escapeHtml(c.updated_at)}</div>
-          `;
-          btn.addEventListener("click", async () => {
-            selectedConversationId = c.id;
-            convoList.querySelectorAll(".convo-item").forEach((el) => el.classList.remove("active"));
-            btn.classList.add("active");
-            await renderTranscript(userId, c.id);
-          });
-          convoList.appendChild(btn);
-        });
-        if (selectedConversationId) await renderTranscript(userId, selectedConversationId);
-        else if (transcriptPanel) {
-          transcriptPanel.innerHTML = `<div class="empty-transcript">Select a conversation.</div>`;
-        }
-      }
     } catch (e) {
       host.innerHTML = `<p class="status err">${escapeHtml(e.message)}</p>`;
     }
   }
 
+  function syncTranscriptUrl() {
+    const dest = transcriptsUrl();
+    if (`${location.pathname}${location.search}` !== dest) {
+      history.replaceState(null, "", dest);
+    }
+  }
+
   async function renderTranscript(userId, conversationId) {
     const panel = document.getElementById("transcriptPanel");
+    const header = document.getElementById("transcriptChatHeader");
     if (!panel) return;
     panel.innerHTML = `<p class="status">Loading transcript…</p>`;
     try {
       const data = await api(`/api/admin/users/${userId}/conversations/${conversationId}`);
+      if (header) {
+        header.innerHTML = `<span>${escapeHtml(data.title || "Untitled")} · ${escapeHtml(data.username || "")}</span>`;
+      }
       const msgs = (data.messages || [])
         .map(
           (m) => `
@@ -1227,7 +1279,6 @@
         </div>
         <div class="transcript">${msgs || "<em>Empty transcript</em>"}</div>
       `;
-      // Attach auth via fetch-download because <a> cannot send Bearer header
       ["dlTxt", "dlMd", "dlJson"].forEach((id) => {
         const a = document.getElementById(id);
         if (!a) return;
@@ -1237,7 +1288,7 @@
           try {
             const r = await fetch(
               `/api/admin/users/${userId}/conversations/${conversationId}/download?format=${fmt}`,
-              { headers: authHeaders() }
+              { headers: authHeaders(), credentials: "include" }
             );
             if (!r.ok) throw new Error("Download failed");
             const blob = await r.blob();
@@ -1257,6 +1308,174 @@
       });
     } catch (e) {
       panel.innerHTML = `<p class="status err">${escapeHtml(e.message)}</p>`;
+    }
+  }
+
+  async function selectTranscriptChat(userId, conversationId) {
+    selectedTranscriptUserId = Number(userId) || null;
+    selectedConversationId = conversationId || null;
+    syncTranscriptUrl();
+    const list = document.getElementById("transcriptConvoList");
+    list?.querySelectorAll(".convo-item").forEach((el) => {
+      el.classList.toggle("active", el.dataset.id === conversationId);
+    });
+    if (selectedTranscriptUserId && selectedConversationId) {
+      await renderTranscript(selectedTranscriptUserId, selectedConversationId);
+    }
+  }
+
+  async function loadGroupConversations(groupName) {
+    const list = document.getElementById("transcriptConvoList");
+    const panel = document.getElementById("transcriptPanel");
+    const header = document.getElementById("transcriptChatHeader");
+    if (!list) return;
+    list.innerHTML = `<p class="transcripts-empty">Loading chats…</p>`;
+    if (header) header.textContent = "Chat";
+    if (panel) panel.innerHTML = `<div class="empty-transcript">Select a chat.</div>`;
+    try {
+      const convos = await api(
+        `/api/admin/transcripts/conversations?group=${encodeURIComponent(groupName)}`
+      );
+      if (!convos.length) {
+        list.innerHTML = `<p class="transcripts-empty">No chats for this group.</p>`;
+        selectedConversationId = null;
+        selectedTranscriptUserId = null;
+        syncTranscriptUrl();
+        if (panel) panel.innerHTML = `<div class="empty-transcript">No chats for this group.</div>`;
+        return;
+      }
+      list.innerHTML = "";
+      const preferred =
+        selectedConversationId && convos.some((c) => c.id === selectedConversationId)
+          ? selectedConversationId
+          : convos[0].id;
+      convos.forEach((c) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "convo-item" + (c.id === preferred ? " active" : "");
+        btn.dataset.id = c.id;
+        btn.dataset.userId = String(c.user_id || "");
+        btn.innerHTML = `
+          <div class="name">${escapeHtml(c.title || "Untitled")}</div>
+          <div class="meta">${escapeHtml(c.username || "account")} · ${escapeHtml(c.scenario_slug || "no scenario")} · ${c.message_count} msgs</div>
+        `;
+        btn.addEventListener("click", () => {
+          void selectTranscriptChat(c.user_id, c.id);
+        });
+        list.appendChild(btn);
+      });
+      const chosen = convos.find((c) => c.id === preferred) || convos[0];
+      await selectTranscriptChat(chosen.user_id, chosen.id);
+    } catch (e) {
+      list.innerHTML = `<p class="status err" style="padding:14px;">${escapeHtml(e.message)}</p>`;
+    }
+  }
+
+  async function renderTranscriptsBrowser() {
+    detailTitle.textContent = "Transcripts";
+    detailBody.innerHTML = `<p class="status">Loading groups…</p>`;
+    try {
+      const groups = await api("/api/admin/transcripts/groups");
+      if (!selectedTranscriptGroup && groups.length) {
+        selectedTranscriptGroup = groups[0].name;
+      } else if (
+        selectedTranscriptGroup &&
+        groups.length &&
+        !groups.some((g) => g.name === selectedTranscriptGroup)
+      ) {
+        selectedTranscriptGroup = groups[0].name;
+      }
+      detailBody.innerHTML = `
+        <div class="transcripts-browser">
+          <section class="transcripts-pane" aria-label="Groups">
+            <header>Groups</header>
+            <div id="transcriptGroupList" class="transcripts-pane-body"></div>
+          </section>
+          <section class="transcripts-pane" aria-label="Chats">
+            <header class="transcripts-chats-header">
+              <span>Chats</span>
+              <div class="transcripts-dump" role="group" aria-label="Download all chats">
+                <span class="transcripts-dump-label">Dump</span>
+                <div class="transcripts-dump-actions">
+                  <button type="button" class="transcripts-dump-btn" id="dumpGroupTxt" title="Download all chats as .txt">.txt</button>
+                  <button type="button" class="transcripts-dump-btn" id="dumpGroupMd" title="Download all chats as .md">.md</button>
+                  <button type="button" class="transcripts-dump-btn" id="dumpGroupJson" title="Download all chats as .json">.json</button>
+                </div>
+              </div>
+            </header>
+            <div id="transcriptConvoList" class="transcripts-pane-body"></div>
+          </section>
+          <section class="transcripts-pane transcripts-chat-pane" aria-label="Selected chat">
+            <header id="transcriptChatHeader">Chat</header>
+            <div id="transcriptPanel"></div>
+          </section>
+        </div>
+      `;
+      const dumpGroup = async (fmt) => {
+        if (!selectedTranscriptGroup) {
+          window.alert("Select a group first.");
+          return;
+        }
+        try {
+          const r = await fetch(
+            `/api/admin/transcripts/dump?group=${encodeURIComponent(
+              selectedTranscriptGroup,
+            )}&format=${encodeURIComponent(fmt)}`,
+            { headers: authHeaders(), credentials: "include" },
+          );
+          if (!r.ok) throw new Error("Dump failed");
+          const blob = await r.blob();
+          const cd = r.headers.get("Content-Disposition") || "";
+          const match = /filename="?([^"]+)"?/.exec(cd);
+          const filename = match?.[1] || `transcripts.${fmt}`;
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = filename;
+          link.click();
+          URL.revokeObjectURL(url);
+        } catch (e) {
+          window.alert(e.message || "Dump failed");
+        }
+      };
+      document.getElementById("dumpGroupTxt")?.addEventListener("click", () => void dumpGroup("txt"));
+      document.getElementById("dumpGroupMd")?.addEventListener("click", () => void dumpGroup("md"));
+      document.getElementById("dumpGroupJson")?.addEventListener("click", () => void dumpGroup("json"));
+      const groupList = document.getElementById("transcriptGroupList");
+      if (!groups.length) {
+        groupList.innerHTML = `<p class="transcripts-empty">No groups yet.</p>`;
+        document.getElementById("transcriptConvoList").innerHTML =
+          `<p class="transcripts-empty">No chats.</p>`;
+        document.getElementById("transcriptPanel").innerHTML =
+          `<div class="empty-transcript">No transcripts yet.</div>`;
+        return;
+      }
+      groups.forEach((g) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "group-item" + (g.name === selectedTranscriptGroup ? " active" : "");
+        btn.dataset.group = g.name;
+        btn.innerHTML = `
+          <div class="name">${escapeHtml(g.name)}</div>
+          <div class="meta">${g.conversation_count} chats · ${g.account_count} account${g.account_count === 1 ? "" : "s"}</div>
+        `;
+        btn.addEventListener("click", () => {
+          selectedTranscriptGroup = g.name;
+          selectedConversationId = null;
+          selectedTranscriptUserId = null;
+          groupList.querySelectorAll(".group-item").forEach((el) => el.classList.remove("active"));
+          btn.classList.add("active");
+          syncTranscriptUrl();
+          void loadGroupConversations(g.name);
+        });
+        groupList.appendChild(btn);
+      });
+      syncTranscriptUrl();
+      if (selectedTranscriptGroup) {
+        await loadGroupConversations(selectedTranscriptGroup);
+      }
+    } catch (e) {
+      detailBody.innerHTML = `<p class="status err">${escapeHtml(e.message)}</p>`;
     }
   }
 
@@ -1340,28 +1559,30 @@
     detailBody.innerHTML = `<p class="status">Loading…</p>`;
     try {
       const data = await api("/api/admin/tokens");
+      const poolUsed = Number(data.total_tokens_used) || 0;
+      const poolLimit = Number(data.total_token_limit) || 0;
       const groups = Object.entries(data.by_group || {})
-        .map(
-          ([name, g]) => `
-          <div class="stat">
+        .map(([name, g]) => {
+          return `
+          <div class="stat token-group-stat">
             <div class="label">${escapeHtml(name)}</div>
             <div class="value" style="font-size:16px;">${g.users} users</div>
-            <div class="meta">${fmtTokens(g.tokens_used)} / ${fmtTokens(g.token_limit)}</div>
-          </div>`
-        )
+            ${budgetMeterMarkup(g.tokens_used, g.token_limit, { compact: true })}
+          </div>`;
+        })
         .join("");
 
       const ranked = (data.users || [])
         .slice()
         .sort((a, b) => b.tokens_used - a.tokens_used)
         .map((u) => {
-          const pct = u.token_limit > 0 ? Math.min(100, Math.round((100 * u.tokens_used) / u.token_limit)) : 0;
           return `
             <button type="button" class="user-item token-user" data-id="${u.id}">
               <div class="name">${escapeHtml(u.username)}
                 <span class="badge">${escapeHtml(u.role || (u.is_admin ? "admin" : "student"))}</span>
               </div>
-              <div class="meta">${fmtTokens(u.tokens_used)} / ${fmtTokens(u.token_limit)} (${pct}%) · ${escapeHtml(u.group_name || "ungrouped")}</div>
+              <div class="meta">${escapeHtml(u.group_name || "ungrouped")}</div>
+              ${budgetMeterMarkup(u.tokens_used, u.token_limit, { compact: true })}
             </button>`;
         })
         .join("");
@@ -1369,9 +1590,11 @@
       detailBody.innerHTML = `
         <div class="stats">
           <div class="stat"><div class="label">Users</div><div class="value">${data.user_count}</div></div>
-          <div class="stat"><div class="label">Tokens used</div><div class="value">${fmtTokens(data.total_tokens_used)}</div></div>
-          <div class="stat"><div class="label">Token pool</div><div class="value">${fmtTokens(data.total_token_limit)}</div></div>
           <div class="stat"><div class="label">Exhausted</div><div class="value">${data.exhausted_users}</div></div>
+          <div class="stat token-pool-stat">
+            <div class="label">Shared pool</div>
+            ${budgetMeterMarkup(poolUsed, poolLimit, { label: "All users" })}
+          </div>
         </div>
         <h3 style="font-size:14px;margin:16px 0 8px;">By group</h3>
         <div class="stats">${groups || "<p class='meta'>No groups assigned yet.</p>"}</div>
@@ -1756,6 +1979,47 @@
     return [...bytes].map((b) => alphabet[b % alphabet.length]).join("");
   }
 
+  function sprintReportsAdminHtml(team) {
+    const sprint = team?.sprint_reports || null;
+    const ready = Boolean(team?.sprint_reports_ready || sprint?.ready);
+    const reports = sprint?.reports || [];
+    const byN = {};
+    reports.forEach((r) => {
+      if (r && r.sprint_number != null) byN[r.sprint_number] = r;
+    });
+    const rows = [1, 2, 3]
+      .map((n) => {
+        const r = byN[n];
+        if (!r) {
+          return `<li>Sprint ${n}: <span class="meta">not uploaded</span></li>`;
+        }
+        const meta = `${escapeHtml(r.filename || "uploaded")} · ${escapeHtml(
+          r.parse_status || "",
+        )}${r.task_count != null ? ` · ${r.task_count} tasks` : ""}`;
+        return `<li>Sprint ${n}: ${meta}
+          <a class="btn-xs" href="/api/teams/${encodeURIComponent(team.id)}/sprint-reports/${n}/file" data-sprint-dl="${n}">Download PDF</a>
+        </li>`;
+      })
+      .join("");
+    const warnings = (sprint?.pr_warnings || [])
+      .map((w) => `<li>${escapeHtml(w)}</li>`)
+      .join("");
+    return `
+      <section class="surface" style="margin-top:16px;padding:12px;border:1px solid #e2e8f0;border-radius:10px;">
+        <h3 style="margin:0 0 8px;font-size:14px;">Sprint reports
+          <span class="badge${ready ? "" : " admin"}" style="margin-left:8px;">${
+            ready ? "ready" : "incomplete"
+          }</span>
+        </h3>
+        <ul class="consent-checklist" id="adminSprintList" style="margin:0;">${rows}</ul>
+        ${
+          warnings
+            ? `<p class="meta" style="margin:10px 0 4px;">Warnings</p><ul class="consent-checklist">${warnings}</ul>`
+            : `<p class="meta" style="margin:10px 0 0;">No PR warnings.</p>`
+        }
+      </section>`;
+  }
+
   function paintTeamDetail(team, students, scenarios, rosterCatalog) {
     if (!team) {
       detailTitle.textContent = "Group setup";
@@ -1802,6 +2066,7 @@
         <a class="btn btn-secondary" href="/teams/${encodeURIComponent(team.id)}/exit">Open interview</a>
       </div>
       <div id="teamMemberStatus" class="status"></div>
+      ${sprintReportsAdminHtml(team)}
     `;
     const memberPicker = mountRosterMemberPicker(document.getElementById("editTeamMembers"), {
       selected: team.roster_members || [],
@@ -1903,6 +2168,32 @@
       } catch (e) {
         setStatus(ms, e.message, "err");
       }
+    });
+    detailBody.querySelectorAll("[data-sprint-dl]").forEach((a) => {
+      a.addEventListener("click", async (ev) => {
+        ev.preventDefault();
+        const n = a.getAttribute("data-sprint-dl");
+        const ms = document.getElementById("teamMemberStatus");
+        try {
+          const r = await fetch(
+            `/api/teams/${encodeURIComponent(team.id)}/sprint-reports/${n}/file`,
+            { headers: authHeaders(), credentials: "include" },
+          );
+          if (!r.ok) throw new Error("Download failed");
+          const blob = await r.blob();
+          const cd = r.headers.get("Content-Disposition") || "";
+          const match = /filename="?([^"]+)"?/.exec(cd);
+          const filename = match?.[1] || `sprint-${n}.pdf`;
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = filename;
+          link.click();
+          URL.revokeObjectURL(url);
+        } catch (e) {
+          setStatus(ms, e.message || "Download failed", "err");
+        }
+      });
     });
   }
 
@@ -2148,6 +2439,9 @@
       setLayout("users");
       await loadUsers();
       await renderUsersGrid();
+    } else if (view === "transcripts") {
+      setLayout("transcripts");
+      await renderTranscriptsBrowser();
     } else if (view === "roster") {
       setLayout("list");
       await renderRoster();
@@ -2183,8 +2477,11 @@
     const params = new URLSearchParams(window.location.search);
     const queryView = params.get("view");
     const initial = pathView || dataView || queryView;
-    if (initial && ["users", "roster", "teams", "tokens", "appkeys", "defaults"].includes(initial)) {
+    if (initial && ADMIN_VIEWS.includes(initial)) {
       view = initial;
+    }
+    if (view === "transcripts") {
+      readTranscriptQuery();
     }
 
     if (embedded) {

@@ -1,6 +1,22 @@
 {% extends "shell.html" %}
 {% block title %}Exit interviews · sellm{% endblock %}
 {% block main %}
+{% set status_labels = {
+  'scheduled': 'Scheduled',
+  'consent': 'Awaiting consent',
+  'introductions': 'Starting',
+  'student_turn': 'In progress',
+  'question': 'In progress',
+  'optional_probe': 'In progress',
+  'response': 'In progress',
+  'evidence_recorded': 'In progress',
+  'next_student': 'In progress',
+  'closing': 'Closing — audit pending',
+  'processing': 'Audit in progress',
+  'lecturer_review': 'Completed',
+  'finalized': 'Finalized',
+  'paused': 'Paused'
+} %}
 <div class="view-pane" id="view-exit" aria-hidden="false">
   <div class="chat-header exit-header">
     <button type="button" id="sideNavToggleExit" class="side-nav-toggle" aria-label="Open menu">&#9776;</button>
@@ -13,42 +29,40 @@
     <p id="exitError" class="error" hidden></p>
     <div id="exitMain" class="view-pane" style="position:relative;">
       {% if not teams %}
-      <section class="surface group-card">
-        <p class="lede">No team yet. Set up your <a href="/group">group</a> first.</p>
-      </section>
+      <p class="hint" style="padding:20px;margin:0">No group yet. Claim a group from the landing page, then set scenario and repository on <a href="/group">Group</a>.</p>
       {% else %}
-      <section class="surface group-card">
-        <div class="form-row form-row-repo" style="align-items:flex-end">
-          <label class="form-grow">
-            Team
-            <select id="exitTeamSelect">
-              {% for t in teams %}
-              <option value="{{ t.id }}" {% if t.id == team_id %}selected{% endif %}>{{ t.name }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="button" id="exitStartOpen" class="form-row-action">Start interview</button>
-        </div>
-        <p class="hint" style="margin-top:10px"><a href="/policy">Recording &amp; assessment policy</a></p>
-      </section>
-      <section class="surface group-card">
-        <h2 style="margin:0 0 10px;font-size:1rem">Sessions</h2>
-        {% if sessions %}
-        <ul class="consent-checklist">
+      <div class="interview-hub child-screen-list">
+        <section class="interview-hub-list" aria-label="Past interviews">
+          <div class="interview-hub-list-header">
+            <span class="interview-hub-list-title">Past interviews</span>
+            {% if teams|length > 1 %}
+            <label class="interview-hub-group">
+              <span>Group</span>
+              <select id="exitTeamSelect" aria-label="Group">
+                {% for t in teams %}
+                <option value="{{ t.id }}" {% if t.id == team_id %}selected{% endif %}>{{ t.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            {% endif %}
+          </div>
+          {% if sessions %}
           {% for s in sessions %}
-          <li>
-            <a href="/teams/{{ team_id }}/exit?session={{ s.id }}">{{ s.status }}</a>
-            <span class="hint">
-              · {{ s.created_at or '' }}
-              {% if s.participant_names %} · {{ s.participant_names | join(', ') }}{% endif %}
-            </span>
-          </li>
+          {% set label = (s.participant_names | join(', ')) if s.participant_names else (s.id[:8]) %}
+          <a class="interview-hub-item" href="/teams/{{ team_id }}/exit?session={{ s.id }}">
+            <strong>{{ label }}</strong>
+            <span>{{ status_labels.get(s.status, s.status.replace('_', ' ')) }}{% if s.created_at %} · {{ s.created_at }}{% endif %}</span>
+          </a>
           {% endfor %}
-        </ul>
-        {% else %}
-        <p class="hint">No sessions yet for this team.</p>
-        {% endif %}
-      </section>
+          {% else %}
+          <p class="hint" style="padding:14px;margin:0">No interviews yet. Set scenario and repository on <a href="/group">Group</a>, then use Start interview.</p>
+          {% endif %}
+        </section>
+        <section class="interview-hub-detail" aria-label="Interview details">
+          <p class="hint hub-detail-empty">Select an interview, or start a new one. <a href="/policy">Recording &amp; assessment policy</a></p>
+        </section>
+      </div>
+      <button type="button" class="fab-labeled" id="exitFabStart">+ Start interview</button>
       {% endif %}
     </div>
   </div>
@@ -74,7 +88,7 @@
       </label>
       <p id="exitStartMembersHint" class="hint" {% if interviewee_names %}hidden{% endif %}>Add members on the <a href="/group">Group</a> page before starting.</p>
       <p id="exitStartSetupHint" class="hint" hidden>
-        Set a scenario and repository on the <a href="/group">Group</a> page, then wait until the repo index is ready.
+        On the <a href="/group">Group</a> page: set scenario + repository (index ready) and upload all 3 sprint report PDFs.
       </p>
       <div class="live-actions">
         <button type="submit" id="exitStartSubmit" {% if not interviewee_names %}disabled{% endif %}>Start interview</button>
@@ -108,7 +122,7 @@
 {% endblock %}
 {% block page_scripts %}
 <script src="/static/components/exit-voice.js?v=8"></script>
-<script src="/static/components/exit.js?v=37"></script>
+<script src="/static/components/exit.js?v=39"></script>
 <script>
   if (window.SellmExit) {
     SellmExit.mountHub({
@@ -118,6 +132,9 @@
   }
   document.getElementById("exitTeamSelect")?.addEventListener("change", (e) => {
     location.href = "/teams/" + encodeURIComponent(e.target.value) + "/exit";
+  });
+  document.getElementById("exitFabStart")?.addEventListener("click", () => {
+    window.SellmExit?.openStartModal?.();
   });
 </script>
 {% endblock %}

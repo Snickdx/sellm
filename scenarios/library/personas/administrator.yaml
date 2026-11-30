@@ -30,6 +30,8 @@ known_fact_ids:
 - LIB-DATA-002
 - LIB-IF-001
 - LIB-VER-001
+- LIB-FEAT-005
+- LIB-REQ-010
 uncertainty_policy: Do not invent day-to-day booking UX details you do not manage.
 referral_rules:
 - Refer day-to-day booking workflow and confirmations to library_coordinator

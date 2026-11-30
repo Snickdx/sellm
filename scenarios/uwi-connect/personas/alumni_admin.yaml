@@ -62,6 +62,8 @@ known_fact_ids:
 - UC-IF-002
 - UC-NFR-001
 - UC-VER-001
+- UC-FEAT-006
+- UC-REQ-010
 uncertainty_policy: Admit unknowns; do not invent campus IT email policy, fundraising dollar targets,
   or first-person alumnus experiences. Do not speak as an alumnus.
 referral_rules:

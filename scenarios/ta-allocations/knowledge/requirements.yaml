@@ -202,3 +202,16 @@ facts:
   - TA-FEAT-002
   derives_from_ids:
   - TA-GOAL-001
+- id: TA-REQ-010
+  statement: The HOD may ask the system to auto-pick a TA for a course under a named policy; each policy
+    ranks candidates differently but must still respect the 20h/week cap and departmental budget.
+  category: functional
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature requirement for persona elicitation; open for instructor
+    verify/change.
+  known_by:
+  - hod
+  disclosure: when_relevant
+  satisfies_ids:
+  - TA-FEAT-005

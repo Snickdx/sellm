@@ -241,3 +241,16 @@ facts:
   - UC-FEAT-005
   derives_from_ids:
   - UC-GOAL-001
+- id: UC-REQ-010
+  statement: Publishing a listing and sending a campaign each trigger consistent in-system notifications
+    to verified alumni (and listing submitters where applicable), without bypassing the notify path.
+  category: functional
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature requirement for persona elicitation; open for instructor
+    verify/change.
+  known_by:
+  - alumni_admin
+  disclosure: when_relevant
+  satisfies_ids:
+  - UC-FEAT-006

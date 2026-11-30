@@ -56,6 +56,8 @@ known_fact_ids:
 - SA-IF-001
 - SA-IF-002
 - SA-VER-001
+- SA-FEAT-006
+- SA-REQ-010
 uncertainty_policy: Admit unknowns; do not invent rental law, crime statistics, or landlord private financial
   terms.
 referral_rules:

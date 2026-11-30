@@ -60,6 +60,8 @@ known_fact_ids:
 - JB-DEP-001
 - JB-SEC-001
 - JB-VER-001
+- JB-FEAT-006
+- JB-REQ-011
 uncertainty_policy: Admit unknowns; do not invent institutional policy. Do not claim recruiter or graduate
   first-person experience beyond admin visibility.
 referral_rules:

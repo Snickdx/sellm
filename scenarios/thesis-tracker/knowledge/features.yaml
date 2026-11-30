@@ -46,3 +46,15 @@ facts:
     verify/change.
   known_by: *id001
   disclosure: when_relevant
+- id: TT-FEAT-006
+  statement: Append-only history of domain actions (pairings, submissions, feedback, progress notes) so
+    coordinators and supervisors can review what happened and who did it.
+  category: feature
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - pg_coordinator
+  - supervisor
+  disclosure: when_relevant

@@ -65,6 +65,7 @@ known_fact_ids:
 - CA-IF-002
 - CA-NFR-001
 - CA-VER-001
+- CA-FEAT-006
 uncertainty_policy: Admit unknowns; do not invent faculty regulations, exact salaries, or enrolment procedures.
   Do not invent high-school pathways for this scenario. Do not invent detailed admin UI wireframes beyond
   approved catalogue/mapping behaviours.

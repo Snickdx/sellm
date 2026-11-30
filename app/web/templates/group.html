@@ -74,6 +74,39 @@
       </div>
     </section>
 
+    <section class="surface group-card" id="groupSprintReports">
+      <div class="sprint-reports-head">
+        <div>
+          <h2>Sprint reports</h2>
+          <p class="hint">Upload PDFs for sprints 1–3 (Planning + Review tables). All three must parse before exit interviews can start. Missing PR links on implementation tasks are warnings only.</p>
+        </div>
+        <p id="groupSprintReady" class="sprint-ready-pill" data-ready="0">Incomplete</p>
+      </div>
+      <div class="sprint-upload-list" id="groupSprintForm">
+        {% for n in [1, 2, 3] %}
+        <div class="sprint-upload-card" data-sprint="{{ n }}" id="groupSprintCard{{ n }}">
+          <div class="sprint-upload-card-top">
+            <div class="sprint-upload-title">
+              <span class="sprint-upload-num">{{ n }}</span>
+              <div>
+                <strong>Sprint {{ n }}</strong>
+                <p class="hint" id="groupSprintStatus{{ n }}">No file yet</p>
+              </div>
+            </div>
+            <span class="sprint-slot-badge" id="groupSprintBadge{{ n }}" data-state="missing">Missing</span>
+          </div>
+          <div class="sprint-upload-controls">
+            <input type="file" id="groupSprintFile{{ n }}" class="sprint-file-input" accept="application/pdf,.pdf" hidden />
+            <button type="button" class="ghost sprint-choose-btn" id="groupSprintChoose{{ n }}" data-sprint="{{ n }}">Choose PDF</button>
+            <span class="sprint-file-name hint" id="groupSprintFileName{{ n }}">No file chosen</span>
+            <button type="button" class="form-row-action sprint-upload-btn" id="groupSprintUpload{{ n }}" data-sprint="{{ n }}">Upload</button>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <ul class="consent-checklist sprint-warnings" id="groupSprintWarnings" hidden></ul>
+    </section>
+
     <section class="surface group-card" id="groupMembersPanel">
       <h2 style="margin:0 0 8px;font-size:1rem">Group members</h2>
       {% if group.can_edit_members %}
@@ -109,7 +142,7 @@
 </div>
 {% endblock %}
 {% block page_scripts %}
-<script src="/static/components/group.js?v=4"></script>
+<script src="/static/components/group.js?v=6"></script>
 <script>
   if (window.SellmGroup) SellmGroup.mount({ serverRendered: true });
 </script>

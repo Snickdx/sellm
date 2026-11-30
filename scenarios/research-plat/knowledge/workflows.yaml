@@ -24,8 +24,8 @@ facts:
   satisfies_ids:
   - RP-FEAT-003
 - id: RP-WF-003
-  statement: 'Select a root author → request publication tree → walk Composite children (publications
-    then co-authors'' publications) up to max depth.'
+  statement: 'Select a root author → request publication tree → walk nested publications
+    then co-authors'' publications up to max depth.'
   category: use_case
   status: clarified
   origin: instructor

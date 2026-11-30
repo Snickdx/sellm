@@ -132,8 +132,14 @@
     return Boolean((state.team?.scenario_slug || "").trim());
   }
 
+  function sprintReportsReady() {
+    return Boolean(
+      state.team?.sprint_reports_ready || state.team?.sprint_reports?.ready,
+    );
+  }
+
   function setupReady() {
-    return scenarioReady() && repoReady();
+    return scenarioReady() && repoReady() && sprintReportsReady();
   }
 
   function canStartInterview() {
@@ -1414,14 +1420,7 @@
   }
 
   async function mountHub({ teamId, serverRendered } = {}) {
-    bindModals();
-    setError(null);
-    await ensureMe();
-    state.teamId = teamId || state.teamId;
-    if (serverRendered) {
-      $("exitStartOpen")?.addEventListener("click", () => openStartModal());
-      return;
-    }
+    // Always hydrate into the interactive interview-hub (SSR is a matching shell).
     return mount({ teamId, serverRendered: false });
   }
 
@@ -1519,5 +1518,5 @@
     }
   }
 
-  global.SellmExit = { mount, mountHub, mountPolicy };
+  global.SellmExit = { mount, mountHub, mountPolicy, openStartModal };
 })(window);

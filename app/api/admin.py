@@ -17,6 +17,7 @@ from app.api.schemas import (
     AdminConversationDetail,
     AdminConversationSummary,
     AdminTokenSummary,
+    AdminTranscriptGroupOut,
     AdminUserCreateRequest,
     AdminUserDeleteRequest,
     AdminUserDeleteResult,
@@ -273,6 +274,10 @@ async def create_user(body: AdminUserCreateRequest, request: Request):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    from app.services.admin_group import ensure_admin_group
+
+    ensure_admin_group(store.engine)
+    user = store.get_user_by_id(int(user.id)) or user
     return _user_summary(store, user)
 
 
@@ -338,6 +343,10 @@ async def update_user(user_id: int, body: AdminUserUpdateRequest, request: Reque
     )
     if not updated:
         raise HTTPException(status_code=404, detail="User not found")
+    from app.services.admin_group import ensure_admin_group
+
+    ensure_admin_group(store.engine)
+    updated = store.get_user_by_id(int(updated.id)) or updated
     return _user_summary(store, updated, claimed_groups=_claimed_group_names())
 
 
@@ -405,6 +414,9 @@ def _delete_one_user(store, user_id: int, *, actor_id: int, actor_username: str)
     _cleanup_exit_membership(int(user_id), actor_id=actor_id)
     if not store.delete_user(int(user_id)):
         raise HTTPException(status_code=404, detail=f"User {user_id} not found")
+    from app.services.admin_group import ensure_admin_group
+
+    ensure_admin_group(store.engine)
 
 
 @router.post("/users/bulk-delete", response_model=AdminUserDeleteResult)
@@ -467,6 +479,75 @@ async def token_monitor(request: Request):
     )
 
 
+def _user_group_label(user, claimed_groups: Dict[int, str] | None = None) -> str:
+    if claimed_groups is not None and user.id is not None:
+        claimed = claimed_groups.get(int(user.id))
+        if claimed:
+            return claimed
+    return (getattr(user, "group_name", None) or "").strip() or "(ungrouped)"
+
+
+@router.get("/transcripts/groups", response_model=List[AdminTranscriptGroupOut])
+async def list_transcript_groups(request: Request):
+    """Groups with chat activity for the transcripts browser."""
+    _require_admin(request)
+    store = _store(request)
+    claimed = _claimed_group_names()
+    buckets: Dict[str, dict] = {}
+    for user in store.list_users():
+        if user.id is None:
+            continue
+        name = _user_group_label(user, claimed)
+        bucket = buckets.setdefault(
+            name,
+            {"usernames": [], "user_ids": [], "conversation_count": 0},
+        )
+        bucket["usernames"].append(user.username)
+        bucket["user_ids"].append(int(user.id))
+        bucket["conversation_count"] += store.count_conversations_for_user(int(user.id))
+    out: List[AdminTranscriptGroupOut] = []
+    for name in sorted(buckets.keys(), key=lambda n: (n == "(ungrouped)", n.casefold())):
+        bucket = buckets[name]
+        out.append(
+            AdminTranscriptGroupOut(
+                name=name,
+                account_count=len(bucket["user_ids"]),
+                conversation_count=int(bucket["conversation_count"]),
+                usernames=sorted(bucket["usernames"]),
+            )
+        )
+    return out
+
+
+@router.get("/transcripts/conversations", response_model=List[AdminConversationSummary])
+async def list_group_conversations(request: Request, group: str = ""):
+    """All chats for accounts in a claimed / assigned group."""
+    _require_admin(request)
+    store = _store(request)
+    needle = (group or "").strip() or "(ungrouped)"
+    claimed = _claimed_group_names()
+    users = [u for u in store.list_users() if u.id is not None and _user_group_label(u, claimed) == needle]
+    out: List[AdminConversationSummary] = []
+    for user in users:
+        convos = store.list_conversations_for_user(int(user.id))
+        counts = store.conversation_message_counts([c.id for c in convos])
+        for convo in convos:
+            out.append(
+                AdminConversationSummary(
+                    id=convo.id,
+                    title=convo.title,
+                    scenario_slug=getattr(convo, "scenario_slug", None),
+                    message_count=int(counts.get(convo.id, 0)),
+                    created_at=convo.created_at.isoformat(),
+                    updated_at=convo.updated_at.isoformat(),
+                    user_id=int(user.id),
+                    username=user.username,
+                )
+            )
+    out.sort(key=lambda c: c.updated_at or "", reverse=True)
+    return out
+
+
 @router.get("/users/{user_id}/conversations", response_model=List[AdminConversationSummary])
 async def list_user_conversations(user_id: int, request: Request):
     _require_admin(request)
@@ -486,6 +567,8 @@ async def list_user_conversations(user_id: int, request: Request):
                 message_count=int(counts.get(convo.id, 0)),
                 created_at=convo.created_at.isoformat(),
                 updated_at=convo.updated_at.isoformat(),
+                user_id=int(user.id) if user.id is not None else None,
+                username=user.username,
             )
         )
     return out
@@ -581,6 +664,113 @@ async def download_user_conversation(
             lines.append(f"[{role}]")
             lines.append(m.content or "")
             lines.append("")
+    text = "\n".join(lines)
+    ext = "md" if fmt == "md" else "txt"
+    media = "text/markdown" if fmt == "md" else "text/plain"
+    return Response(
+        content=text,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}.{ext}"'},
+    )
+
+
+@router.get("/transcripts/dump")
+async def dump_group_transcripts(
+    request: Request,
+    group: str = "",
+    format: str = "txt",
+):
+    """Download every chat transcript for a group in one file."""
+    _require_admin(request)
+    store = _store(request)
+    needle = (group or "").strip() or "(ungrouped)"
+    claimed = _claimed_group_names()
+    users = [
+        u
+        for u in store.list_users()
+        if u.id is not None and _user_group_label(u, claimed) == needle
+    ]
+    fmt = (format or "txt").strip().lower()
+    safe_group = "".join(c if c.isalnum() or c in "-_" else "_" for c in needle)[:48] or "group"
+    filename = f"transcripts_{safe_group}"
+
+    conversations: list[dict] = []
+    for user in users:
+        for convo in store.list_conversations_for_user(int(user.id)):
+            messages = store.get_messages(convo.id)
+            conversations.append(
+                {
+                    "conversation_id": convo.id,
+                    "title": convo.title,
+                    "scenario_slug": getattr(convo, "scenario_slug", None),
+                    "user_id": user.id,
+                    "username": user.username,
+                    "created_at": convo.created_at.isoformat(),
+                    "updated_at": convo.updated_at.isoformat(),
+                    "messages": [
+                        {
+                            "role": m.role,
+                            "content": m.content,
+                            "mode_used": getattr(m, "mode_used", None),
+                        }
+                        for m in messages
+                    ],
+                }
+            )
+    conversations.sort(key=lambda c: c.get("updated_at") or "", reverse=True)
+
+    if fmt == "json":
+        import json
+
+        payload = {
+            "group": needle,
+            "conversation_count": len(conversations),
+            "conversations": conversations,
+        }
+        body = json.dumps(payload, indent=2, ensure_ascii=False)
+        return Response(
+            content=body,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}.json"'},
+        )
+
+    lines: list[str] = [
+        f"Group transcript dump: {needle}",
+        f"Conversations: {len(conversations)}",
+        "",
+    ]
+    for idx, convo in enumerate(conversations, start=1):
+        if fmt == "md":
+            lines.append(f"## {idx}. {convo.get('title') or 'Untitled'}")
+            lines.append("")
+            lines.append(
+                f"- User: `{convo.get('username')}` (id={convo.get('user_id')})"
+            )
+            lines.append(f"- Scenario: {convo.get('scenario_slug') or '(none)'}")
+            lines.append(f"- Updated: {convo.get('updated_at')}")
+            lines.append("")
+        else:
+            lines.append("=" * 72)
+            lines.append(f"[{idx}] {convo.get('title') or 'Untitled'}")
+            lines.append(
+                f"User: {convo.get('username')} (id={convo.get('user_id')})"
+            )
+            lines.append(f"Scenario: {convo.get('scenario_slug') or '(none)'}")
+            lines.append(f"Updated: {convo.get('updated_at')}")
+            lines.append("-" * 72)
+        for m in convo.get("messages") or []:
+            role = (m.get("role") or "unknown").upper()
+            if fmt == "md":
+                lines.append(f"### {role}")
+                lines.append("")
+                lines.append(m.get("content") or "")
+                lines.append("")
+            else:
+                lines.append(f"[{role}]")
+                lines.append(m.get("content") or "")
+                lines.append("")
+        lines.append("")
+
     text = "\n".join(lines)
     ext = "md" if fmt == "md" else "txt"
     media = "text/markdown" if fmt == "md" else "text/plain"

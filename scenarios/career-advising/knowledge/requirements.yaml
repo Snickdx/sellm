@@ -307,11 +307,12 @@ facts:
   derives_from_ids:
   - CA-GOAL-001
 - id: CA-REQ-010
-  statement: An enrolled student mid-programme can enter current degree and courses; the system may assume
-    earlier programme prerequisites are covered and should ask when additional information is still needed.
+  statement: Career-first and course-first explorations follow the same overall pipeline of matching,
+    ranking without absolute guarantees, identifying missing courses, and presenting results, even though
+    their starting inputs differ.
   category: functional
-  status: confirmed
-  origin: transcript
+  status: clarified
+  origin: instructor
   source_refs:
   - file: sources/Career Based Advising Project Interview - Preity Ramlochan.vtt
     cue_id: ce79ae11-2948-4867-9874-6d025f3228ff/348-4
@@ -342,6 +343,8 @@ facts:
   - career_advisor
   disclosure: when_relevant
   satisfies_ids:
-  - CA-FEAT-005
+  - CA-FEAT-006
   derives_from_ids:
   - CA-GOAL-001
+  rationale: Special Phase-2 starter feature requirement for persona elicitation; open for instructor
+    verify/change.

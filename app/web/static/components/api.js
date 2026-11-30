@@ -123,6 +123,17 @@
     myGroup() {
       return request("/api/me/group");
     },
+    teamSprintReports(teamId) {
+      return request(`/api/teams/${teamId}/sprint-reports`);
+    },
+    uploadSprintReport(teamId, sprintNumber, file) {
+      const body = new FormData();
+      body.append("file", file);
+      return request(`/api/teams/${teamId}/sprint-reports/${sprintNumber}`, {
+        method: "POST",
+        body,
+      });
+    },
     resetGroupPassword() {
       return request("/api/me/group/reset-password", { method: "POST" });
     },

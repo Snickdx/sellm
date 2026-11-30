@@ -53,3 +53,16 @@ facts:
   known_by:
   - administrator
   disclosure: when_relevant
+- id: JB-FEAT-006
+  statement: Employer-driven application status lifecycle for on-platform applications (submitted → reviewed
+    → shortlisted → rejected or hired) with clear allowed transitions.
+  category: feature
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - employer
+  - graduate_applicant
+  - administrator
+  disclosure: when_relevant

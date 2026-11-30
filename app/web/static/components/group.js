@@ -45,6 +45,10 @@
     return Boolean(repo && repo.index_status === "ready");
   }
 
+  function sprintReady() {
+    return Boolean(state.group?.sprint_reports_ready || state.group?.sprint_reports?.ready);
+  }
+
   function syncFromGroup(group) {
     state.group = group;
     state.groupName = group?.group_name || "";
@@ -56,6 +60,100 @@
     }));
     const repo = group?.repository;
     if (repo?.github_url) state.githubUrl = repo.github_url;
+  }
+
+  function renderSprintReports() {
+    const readyEl = $("groupSprintReady");
+    const sprint = state.group?.sprint_reports;
+    const ready = sprintReady();
+    if (readyEl) {
+      readyEl.dataset.ready = ready ? "1" : "0";
+      readyEl.textContent = ready ? "Ready — 3 parsed" : "Incomplete — need 3 PDFs";
+    }
+    const byN = {};
+    (sprint?.reports || []).forEach((r) => {
+      if (r && r.sprint_number != null) byN[r.sprint_number] = r;
+    });
+    for (let n = 1; n <= 3; n += 1) {
+      const status = $(`groupSprintStatus${n}`);
+      const badge = $(`groupSprintBadge${n}`);
+      const card = $(`groupSprintCard${n}`);
+      const btn = $(`groupSprintUpload${n}`);
+      const choose = $(`groupSprintChoose${n}`);
+      const file = $(`groupSprintFile${n}`);
+      const fileName = $(`groupSprintFileName${n}`);
+      const row = byN[n];
+      let stateKey = "missing";
+      if (row?.parse_status === "ok") stateKey = "ok";
+      else if (row?.parse_status === "error") stateKey = "error";
+      if (card) card.dataset.state = stateKey;
+      if (badge) {
+        badge.dataset.state = stateKey;
+        badge.textContent =
+          stateKey === "ok" ? "Parsed" : stateKey === "error" ? "Error" : "Missing";
+      }
+      if (status) {
+        status.textContent = row
+          ? `${row.filename || "uploaded"} · ${row.parse_status || ""}${
+              row.task_count != null ? ` · ${row.task_count} tasks` : ""
+            }`
+          : "No file yet";
+      }
+      const picked = file?.files?.[0];
+      if (fileName) {
+        fileName.textContent = picked
+          ? picked.name
+          : row?.filename
+            ? `On file: ${row.filename}`
+            : "No file chosen";
+      }
+      const disabled = state.busy || !state.group?.team_id;
+      if (btn) btn.disabled = disabled || !picked;
+      if (choose) choose.disabled = disabled;
+      if (file) file.disabled = disabled;
+    }
+    const warn = $("groupSprintWarnings");
+    if (warn) {
+      const warnings = sprint?.pr_warnings || [];
+      warn.hidden = warnings.length === 0;
+      warn.innerHTML = warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("");
+    }
+  }
+
+  async function onUploadSprint(sprintNumber) {
+    const teamId = state.group?.team_id;
+    const input = $(`groupSprintFile${sprintNumber}`);
+    const file = input?.files?.[0];
+    if (!teamId) {
+      state.error = "No group yet.";
+      render();
+      return;
+    }
+    if (!file) {
+      state.error = `Choose a PDF for sprint ${sprintNumber} first.`;
+      render();
+      return;
+    }
+    setBusy(true);
+    state.error = null;
+    state.hint = "";
+    render();
+    try {
+      const summary = await global.SellmApi.uploadSprintReport(teamId, sprintNumber, file);
+      if (state.group) {
+        state.group.sprint_reports = summary;
+        state.group.sprint_reports_ready = Boolean(summary?.ready);
+      }
+      state.hint = summary?.ready
+        ? "All 3 sprint reports ready for exit interviews."
+        : `Sprint ${sprintNumber} uploaded.`;
+      if (input) input.value = "";
+    } catch (err) {
+      state.error = err instanceof Error ? err.message : "Could not upload sprint report";
+    } finally {
+      setBusy(false);
+      render();
+    }
   }
 
   function fillScenarioSelect() {
@@ -285,6 +383,7 @@
     }
 
     renderSelected();
+    renderSprintReports();
     syncMemberSaveEnabled();
     syncRepoSaveEnabled();
     const saveMembers = $("groupMembersSave");
@@ -438,6 +537,15 @@
     $("groupMembersForm")?.addEventListener("submit", (e) => void onSaveMembers(e));
     $("groupRepoForm")?.addEventListener("submit", (e) => void onSaveRepo(e));
     $("groupResetPassword")?.addEventListener("click", () => void onResetPassword());
+    for (let n = 1; n <= 3; n += 1) {
+      $(`groupSprintChoose${n}`)?.addEventListener("click", () => {
+        $(`groupSprintFile${n}`)?.click();
+      });
+      $(`groupSprintFile${n}`)?.addEventListener("change", () => {
+        renderSprintReports();
+      });
+      $(`groupSprintUpload${n}`)?.addEventListener("click", () => void onUploadSprint(n));
+    }
 
     const search = $("groupSearch");
     const hits = $("groupHits");
@@ -488,9 +596,10 @@
   async function mount({ serverRendered } = {}) {
     bind();
     if (serverRendered) {
-      // Password reset / repo setup use HTML forms; keep JS for member editor only.
+      // Password reset / repo setup use HTML forms; hydrate members + sprint uploads.
       try {
         state.group = await global.SellmApi.myGroup();
+        syncFromGroup(state.group);
       } catch (_) {
         state.group = null;
       }
@@ -500,9 +609,8 @@
           display_name: m.display_name,
           email: m.email,
         }));
-        renderSelected();
-        syncMemberSaveEnabled();
       }
+      render();
       return;
     }
     await load();

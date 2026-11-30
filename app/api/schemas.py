@@ -245,6 +245,15 @@ class AdminConversationSummary(BaseModel):
     message_count: int = 0
     created_at: str
     updated_at: str
+    user_id: Optional[int] = None
+    username: Optional[str] = None
+
+
+class AdminTranscriptGroupOut(BaseModel):
+    name: str
+    account_count: int = 0
+    conversation_count: int = 0
+    usernames: List[str] = []
 
 
 class AdminConversationDetail(BaseModel):

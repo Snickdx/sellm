@@ -17,6 +17,30 @@ from typing import Any
 
 from app.examiner.competencies import COMPETENCIES
 from app.examiner.scenario_focus import resolve_scenario_focus
+from app.examiner.sprint_reports import member_facts_for
+
+
+def _task_label(task: dict[str, Any]) -> str:
+    num = task.get("task_number")
+    title = (task.get("title") or "").strip() or "task"
+    if num is not None:
+        return f"#{num} {title}"
+    return title
+
+
+def _designish_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for t in tasks:
+        title = (t.get("title") or "").lower()
+        if any(k in title for k in ("diagram", "design", "class", "sequence", "architecture")):
+            out.append(t)
+        elif t.get("section") == "planning" and t.get("sprint_number") == 1:
+            out.append(t)
+    return out
+
+
+def _impl_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [t for t in tasks if t.get("is_implementation")]
 
 
 def _focus_rank(path: str, focus_paths: list[str]) -> int | None:
@@ -206,36 +230,71 @@ def _build_design_to_code_question(
     index: dict[str, Any],
     offset: int,
     sha: str,
+    member_tasks: list[dict[str, Any]] | None = None,
+    sprint_facts: dict[str, Any] | None = None,
+    display_name: str | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     special = focus["special_feature"]
     paths = list(focus.get("focus_paths") or [])
     file_rec = _pick_app_file(index, offset, paths) or _pick_file(index, offset, paths)
     uncertainty: str | None = None
+    tasks = list(member_tasks or [])
+    design_tasks = _designish_tasks(tasks)
+    team_s1 = [
+        t
+        for t in (sprint_facts or {}).get("team_outputs") or []
+        if t.get("sprint_number") == 1
+        and any(k in (t.get("title") or "").lower() for k in ("diagram", "design", "class"))
+    ]
+    design_cite = None
+    if design_tasks:
+        design_cite = _task_label(design_tasks[0])
+    elif team_s1:
+        design_cite = _task_label(team_s1[0])
 
     if file_rec:
         path = file_rec["path"]
-        prompt = (
-            f"Looking at `{path}`, what design decision from your Sprint 1 class diagram "
-            f"for «{special}» does this file embody?"
-        )
+        if design_cite:
+            prompt = (
+                f"Looking at `{path}`, what design decision from your sprint report task "
+                f"«{design_cite}» for «{special}» does this file embody?"
+            )
+        else:
+            prompt = (
+                f"Looking at `{path}`, what design decision from your Sprint 1 class diagram "
+                f"for «{special}» does this file embody?"
+            )
         refs = _code_ref(path, 1, min(40, file_rec.get("line_count") or 40), sha)
         hypo = False
         path_hint = f"`{path}`"
     else:
         uncertainty = f"No files for design_to_code question (student {uid})."
-        prompt = (
-            f"Name one class or relationship from your Sprint 1 diagram for «{special}» "
-            "that you can still point to in the code."
-        )
+        if design_cite:
+            prompt = (
+                f"From your sprint report task «{design_cite}», name one class or relationship "
+                f"for «{special}» that you can still point to in the code."
+            )
+        else:
+            prompt = (
+                f"Name one class or relationship from your Sprint 1 diagram for «{special}» "
+                "that you can still point to in the code."
+            )
         refs = _empty_ref(sha)
         hypo = True
         path_hint = "the implementation"
 
-    follow_ups = [
-        f"What in the Sprint 1 class diagram for «{special}» changed during Sprint 2?",
-        f"What forced that design change (or kept it stable) when you reached {path_hint}?",
-        "Which relationship or class was hardest to keep faithful to the diagram?",
-    ]
+    if design_cite:
+        follow_ups = [
+            f"What about «{design_cite}» changed between planning and the code in {path_hint}?",
+            f"What forced that design change (or kept it stable) when you reached {path_hint}?",
+            "Which relationship or class was hardest to keep faithful to the diagram?",
+        ]
+    else:
+        follow_ups = [
+            f"What in the Sprint 1 class diagram for «{special}» changed during Sprint 2?",
+            f"What forced that design change (or kept it stable) when you reached {path_hint}?",
+            "Which relationship or class was hardest to keep faithful to the diagram?",
+        ]
 
     q = _question(
         competency="design_to_code",
@@ -261,17 +320,30 @@ def _build_ownership_question(
     index: dict[str, Any],
     offset: int,
     sha: str,
+    member_tasks: list[dict[str, Any]] | None = None,
+    sprint_facts: dict[str, Any] | None = None,
+    display_name: str | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     special = focus["special_feature"]
     paths = list(focus.get("focus_paths") or [])
     sym = _pick_symbol(index, offset + 1, paths) or _pick_app_file(index, offset + 1, paths)
     uncertainty: str | None = None
+    impl = _impl_tasks(list(member_tasks or []))
+    owned = impl[0] if impl else None
+    owned_label = _task_label(owned) if owned else None
+    pr = (owned.get("pr_urls") or [None])[0] if owned else None
 
     if sym and "name" in sym:
-        prompt = (
-            f"What did you personally change in `{sym['name']}` (`{sym['path']}`) "
-            f"for «{special}» or another task you owned?"
-        )
+        if owned_label:
+            prompt = (
+                f"For sprint task «{owned_label}», what did you personally change in "
+                f"`{sym['name']}` (`{sym['path']}`) for «{special}»?"
+            )
+        else:
+            prompt = (
+                f"What did you personally change in `{sym['name']}` (`{sym['path']}`) "
+                f"for «{special}» or another task you owned?"
+            )
         refs = _code_ref(
             sym["path"],
             sym["line_start"],
@@ -281,25 +353,44 @@ def _build_ownership_question(
         hypo = False
         cite = f"`{sym['name']}` in `{sym['path']}`"
     elif sym:
-        prompt = (
-            f"What did you personally contribute in `{sym['path']}` "
-            f"for «{special}» or another task you owned?"
-        )
+        if owned_label:
+            prompt = (
+                f"For sprint task «{owned_label}», what did you personally contribute in "
+                f"`{sym['path']}` for «{special}»?"
+            )
+        else:
+            prompt = (
+                f"What did you personally contribute in `{sym['path']}` "
+                f"for «{special}» or another task you owned?"
+            )
         refs = _code_ref(sym["path"], 1, min(40, sym.get("line_count") or 40), sha)
         hypo = False
         cite = f"`{sym['path']}`"
     else:
         uncertainty = f"No code for feature_ownership question (student {uid})."
-        prompt = (
-            f"Name one code path you personally implemented for «{special}» "
-            "or a related MVP gap."
-        )
+        if owned_label:
+            prompt = (
+                f"For sprint task «{owned_label}», name one code path you personally "
+                f"implemented for «{special}»."
+            )
+        else:
+            prompt = (
+                f"Name one code path you personally implemented for «{special}» "
+                "or a related MVP gap."
+            )
         refs = _empty_ref(sha)
         hypo = True
         cite = "that path"
 
+    if pr:
+        proof = f"Walk through PR {pr} and show how it proves {cite} was your work."
+    elif owned_label:
+        proof = f"Which Trello task or PR on main proves «{owned_label}» / {cite} was your work?"
+    else:
+        proof = f"Which Trello task or PR on main proves {cite} was your work?"
+
     follow_ups = [
-        f"Which Trello task or PR on main proves {cite} was your work?",
+        proof,
         f"How does that change relate to «{special}»?",
         f"What failure mode should callers of {cite} handle?",
     ]
@@ -440,6 +531,8 @@ def generate_question_plan(
     index: dict[str, Any],
     questions_per_student: int | None = None,
     scenario_slug: str | None = None,
+    sprint_facts: dict[str, Any] | None = None,
+    participant_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Build a COMP 3613 contribution tree per student.
@@ -457,6 +550,8 @@ def generate_question_plan(
     questions: list[dict[str, Any]] = []
     coverage: dict[str, list[str]] = {str(uid): [] for uid in participant_user_ids}
     uncertainties: list[str] = []
+    names = list(participant_names or [])
+    facts = sprint_facts or {}
 
     if not (index.get("files") or []):
         uncertainties.append("Repository index has no files; questions marked hypothetical where needed.")
@@ -471,17 +566,41 @@ def generate_question_plan(
             "provisional scoring will lack pattern/defect gold."
         )
 
+    if not facts.get("team_outputs"):
+        uncertainties.append("No sprint-report facts available; using generic sprint wording.")
+
+    sprint_context: dict[str, Any] = {"by_participant": {}}
+
     for student_offset, user_id in enumerate(participant_user_ids):
         uid = str(user_id)
+        display_name = names[student_offset] if student_offset < len(names) else ""
+        member_tasks = member_facts_for(facts, display_name) if display_name else []
+        sprint_context["by_participant"][uid] = {
+            "display_name": display_name,
+            "task_count": len(member_tasks),
+            "implementation_tasks": [
+                _task_label(t) for t in _impl_tasks(member_tasks)[:5]
+            ],
+        }
         for comp_offset, (competency, builder) in enumerate(tree):
             idx = student_offset + comp_offset
-            q, uncertainty = builder(
-                uid=uid,
-                focus=focus,
-                index=index,
-                offset=idx,
-                sha=sha,
-            )
+            kwargs: dict[str, Any] = {
+                "uid": uid,
+                "focus": focus,
+                "index": index,
+                "offset": idx,
+                "sha": sha,
+            }
+            # Newer builders accept sprint context; older ones ignore via TypeError fallback.
+            try:
+                q, uncertainty = builder(
+                    **kwargs,
+                    member_tasks=member_tasks,
+                    sprint_facts=facts,
+                    display_name=display_name or None,
+                )
+            except TypeError:
+                q, uncertainty = builder(**kwargs)
             assert q["competency"] == competency
             if uncertainty:
                 uncertainties.append(uncertainty)
@@ -504,6 +623,7 @@ def generate_question_plan(
         "questions": ordered,
         "coverage": coverage,
         "uncertainties": uncertainties,
-        "planner_version": "comp3613-planner-v3",
+        "planner_version": "comp3613-planner-v4-sprint-reports",
         "has_judge_knowledge": bool(focus.get("has_judge_knowledge")),
+        "sprint_context": sprint_context,
     }

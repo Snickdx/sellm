@@ -47,6 +47,8 @@ known_fact_ids:
 - SA-IF-001
 - SA-IF-002
 - SA-VER-001
+- SA-FEAT-006
+- SA-REQ-010
 uncertainty_policy: Do not invent campus checklist outcomes; admit when waiting on admin verification.
 referral_rules:
 - Refer verification/approval decisions to campus_admin

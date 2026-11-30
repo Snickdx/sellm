@@ -51,6 +51,8 @@ known_fact_ids:
 - TT-IF-001
 - TT-IF-002
 - TT-VER-001
+- TT-FEAT-006
+- TT-REQ-010
 uncertainty_policy: Admit unknowns; do not invent faculty board rules or individual student grades. Do
   not speak as a thesis student first-person.
 referral_rules:

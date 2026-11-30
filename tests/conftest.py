@@ -21,11 +21,14 @@ def client(tmp_path, monkeypatch):
     db_path = tmp_path / "test.db"
     recordings = tmp_path / "recordings"
     recordings.mkdir(parents=True, exist_ok=True)
+    sprint_reports = tmp_path / "sprint_reports"
+    sprint_reports.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("TESTING", "1")
     monkeypatch.setenv("CONVERSATION_DB_URL", f"sqlite:///{db_path.as_posix()}")
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
     monkeypatch.setenv("REPO_FIXTURE_ROOT", str(FIXTURE_ROOT))
     monkeypatch.setenv("STORAGE_RECORDINGS_DIR", str(recordings))
+    monkeypatch.setenv("STORAGE_SPRINT_REPORTS_DIR", str(sprint_reports))
 
     from app.settings import get_settings
 

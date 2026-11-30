@@ -71,6 +71,12 @@ class VoiceRecordingStatus(str, Enum):
     failed = "failed"
 
 
+class SprintReportStatus(str, Enum):
+    incomplete = "incomplete"
+    ready = "ready"
+    error = "error"
+
+
 class Team(SQLModel, table=True):
     __tablename__ = "teams"
 
@@ -82,6 +88,8 @@ class Team(SQLModel, table=True):
     roster_member_ids: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
     # Derived display names from the class list (kept for exit-session compatibility).
     participant_names: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
+    # "admin" marks the dedicated group for admin accounts. Student groups leave this empty.
+    kind: Optional[str] = Field(default=None, index=True)
     invite_code: str = Field(index=True, unique=True)
     created_at: datetime = Field(default_factory=_utc_now, index=True)
 
@@ -270,3 +278,20 @@ class VoiceUtterance(SQLModel, table=True):
     track_sid: Optional[str] = None
     committed_answer_id: Optional[str] = Field(default=None, foreign_key="interview_answers.id")
     created_at: datetime = Field(default_factory=_utc_now)
+
+
+class SprintReportBundle(SQLModel, table=True):
+    """Team sprint-report PDFs (exactly 3) parsed into contribution facts."""
+
+    __tablename__ = "sprint_report_bundles"
+    __table_args__ = (UniqueConstraint("team_id", name="uq_sprint_report_bundle_team"),)
+
+    id: str = Field(default_factory=_uuid, primary_key=True)
+    team_id: str = Field(foreign_key="teams.id", index=True)
+    status: str = Field(default=SprintReportStatus.incomplete.value, index=True)
+    # Per-sprint upload + parse rows (sprint_number 1..3).
+    reports_json: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    # Rolled-up team/member facts for the exit planner.
+    facts_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utc_now)
+    updated_at: datetime = Field(default_factory=_utc_now)

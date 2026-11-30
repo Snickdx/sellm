@@ -301,3 +301,18 @@ facts:
   - JB-FEAT-001
   derives_from_ids:
   - JB-GOAL-001
+- id: JB-REQ-011
+  statement: Employers update each on-platform application through a defined status lifecycle so applicants
+    can see progress; illegal jumps (for example hired then shortlisted) are rejected.
+  category: functional
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature requirement for persona elicitation; open for instructor
+    verify/change.
+  known_by:
+  - employer
+  - graduate_applicant
+  - administrator
+  disclosure: when_relevant
+  satisfies_ids:
+  - JB-FEAT-006

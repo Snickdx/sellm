@@ -46,6 +46,8 @@ known_fact_ids:
 - TT-IF-001
 - TT-IF-002
 - TT-VER-001
+- TT-FEAT-006
+- TT-REQ-010
 uncertainty_policy: Admit unknowns about coordinator/grad-studies bureaucracy; do not invent student personal
   circumstances.
 referral_rules:

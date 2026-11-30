@@ -40,6 +40,8 @@ known_fact_ids:
 - JB-DEP-001
 - JB-SEC-001
 - JB-VER-001
+- JB-FEAT-006
+- JB-REQ-011
 uncertainty_policy: Admit unknowns about campus subscriber lists and admin notify mechanics. Do not invent
   university policy. Persona is largely instructor-assumed from admin description of industry needs.
 referral_rules:

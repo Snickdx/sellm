@@ -40,3 +40,15 @@ facts:
     verify/change.
   known_by: *id002
   disclosure: when_relevant
+- id: LIB-FEAT-005
+  statement: Same-slot conflict resolution when multiple workshop bookings request the same room and date,
+    combining capacity checks, earlier-request preference, and larger-cohort override.
+  category: feature
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - library_coordinator
+  - administrator
+  disclosure: when_relevant

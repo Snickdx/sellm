@@ -180,3 +180,17 @@ facts:
   - TT-FEAT-005
   derives_from_ids:
   - TT-GOAL-001
+- id: TT-REQ-010
+  statement: Every successful domain action is recorded in an append-only action history with actor and
+    payload; the history must not be silently rewritten or skipped for routine updates.
+  category: functional
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature requirement for persona elicitation; open for instructor
+    verify/change.
+  known_by:
+  - pg_coordinator
+  - supervisor
+  disclosure: when_relevant
+  satisfies_ids:
+  - TT-FEAT-006

@@ -33,7 +33,7 @@ facts:
   decision_id: DEC-RP-003
   approved_by: instructor
   approved_at: '2026-11-18T14:00:00Z'
-  rationale: Simplifies Composite traversal for the graded exercise.
+  rationale: Simplifies coauthorship tree traversal for the graded exercise.
   known_by:
   - research_admin
   disclosure: when_relevant

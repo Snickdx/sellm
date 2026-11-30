@@ -11,6 +11,7 @@ admin_capabilities:
 - enforce_hard_department_budget
 - view_workload_and_remaining_capacity
 - soft_prefer_prior_course_experience
+- auto_allocate_ta_under_named_policy
 priorities:
 - Stay within TA budget and the 20h/week cap
 - Prefer experienced TAs for a course when possible
@@ -52,6 +53,8 @@ known_fact_ids:
 - TA-DATA-003
 - TA-DEP-001
 - TA-VER-001
+- TA-FEAT-005
+- TA-REQ-010
 uncertainty_policy: Admit unknowns; do not invent HR turnaround times, individual salaries, or lecturer
   private supervision practices beyond allocation records.
 referral_rules:

@@ -45,3 +45,14 @@ facts:
     verify/change.
   known_by: *id001
   disclosure: when_relevant
+- id: CA-FEAT-006
+  statement: Shared exploration pipeline steps used by both career-first and course-first modes (match
+    → non-absolute rank → identify course gaps → present results).
+  category: feature
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - career_advisor
+  disclosure: when_relevant

@@ -1,6 +1,6 @@
 slug: career-advising
 title: Career Based Advising
-version: 0.3.1
+version: 0.3.2
 status: approved
 brief: 'Advisor/admin-guided career tool for enrolled university students: courses are selected from a
   pre-populated catalogue; jobs and courses are linked via skills and competency levels; students explore
@@ -9,15 +9,20 @@ brief: 'Advisor/admin-guided career tool for enrolled university students: cours
   Admin defines skills (mainly bulk edit/upload); advisors may update job/course mappings; usage visibility
   is aggregated only. High-school scope is out (DEC-CA-001).'
 source_status: transcript_received
-source_notes: 'Graph depth-update to 0.3.1: wired VER depends_on_ids → FRs for VERIFIED_BY; added sparse REQ depends_on where missing for graph traversal.
+source_notes: 'Special-feature depth 0.3.2: wired CA-FEAT-006 / CA-REQ-010 into chat personas for Phase-2
+  starter seam elicitation.
 
-  VTT: sources/Career Based Advising Project Interview - Preity Ramlochan.vtt (stakeholder
-  Dr Terry Mohammed). 899 cues; speakers unlabeled. Persona: career_advisor (DEC-CA-001). Assumptions:
-  enrolled university end users (DEC-CA-002), both exploration modes in MVP (DEC-CA-003), non-absolute
-  ranked recommendations (DEC-CA-004), identify-only missing courses (DEC-CA-005). Depth-update 0.2.0:
-  platform_admin authority + skills/competency mapping (DEC-CA-006); admin skill definitions via bulk/upload,
-  advisor mapping updates (DEC-CA-007); catalogue search/select courses (DEC-CA-008); aggregated visibility
-  only (DEC-CA-009); skill/competency overlap ranking (DEC-CA-010).
+
+  Graph depth-update to 0.3.1: wired VER depends_on_ids → FRs for VERIFIED_BY; added sparse REQ depends_on
+  where missing for graph traversal.
+
+  VTT: sources/Career Based Advising Project Interview - Preity Ramlochan.vtt (stakeholder Dr Terry Mohammed).
+  899 cues; speakers unlabeled. Persona: career_advisor (DEC-CA-001). Assumptions: enrolled university
+  end users (DEC-CA-002), both exploration modes in MVP (DEC-CA-003), non-absolute ranked recommendations
+  (DEC-CA-004), identify-only missing courses (DEC-CA-005). Depth-update 0.2.0: platform_admin authority
+  + skills/competency mapping (DEC-CA-006); admin skill definitions via bulk/upload, advisor mapping updates
+  (DEC-CA-007); catalogue search/select courses (DEC-CA-008); aggregated visibility only (DEC-CA-009);
+  skill/competency overlap ranking (DEC-CA-010).
 
   SRS prescribe-by-default depth-update to 0.3.0 (2026-11-13T19:42:24Z): SRS scaffolding for dual exploration,
   ranking, gaps, catalogues. Instructor verify/change via gaps theme srs_prescription.'

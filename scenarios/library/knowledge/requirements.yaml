@@ -153,3 +153,18 @@ facts:
   - LIB-FEAT-004
   derives_from_ids:
   - LIB-GOAL-001
+- id: LIB-REQ-010
+  statement: When two or more classes request the same room+date slot, the system resolves the conflict
+    using capacity limits, preference for the earlier request, and an explicit larger-cohort override
+    path for the coordinator.
+  category: functional
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature requirement for persona elicitation; open for instructor
+    verify/change.
+  known_by:
+  - library_coordinator
+  - administrator
+  disclosure: when_relevant
+  satisfies_ids:
+  - LIB-FEAT-005

@@ -45,3 +45,14 @@ facts:
     verify/change.
   known_by: *id001
   disclosure: when_relevant
+- id: UC-FEAT-006
+  statement: In-system notifications fan out to the right alumni audience when a listing is published
+    and when an email campaign is sent.
+  category: feature
+  status: clarified
+  origin: instructor
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - alumni_admin
+  disclosure: when_relevant

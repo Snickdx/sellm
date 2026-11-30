@@ -51,7 +51,9 @@ class Settings:
     voice_external_fallback_url: str = "https://meet.jit.si/"
     voice_grading_uses_audio_cues: bool = False
     storage_recordings_dir: str = "./storage/recordings"
+    storage_sprint_reports_dir: str = "./storage/sprint_reports"
     voice_upload_max_bytes: int = 200 * 1024 * 1024
+    sprint_report_upload_max_bytes: int = 15 * 1024 * 1024
 
     # Optional S3-compatible sink for LiveKit Cloud egress
     recordings_s3_bucket: str | None = None
@@ -116,7 +118,13 @@ def get_settings() -> Settings:
         voice_token_ttl_minutes=int(os.getenv("VOICE_TOKEN_TTL_MINUTES", "30")),
         voice_external_fallback_url=os.getenv("VOICE_EXTERNAL_FALLBACK_URL", "https://meet.jit.si/"),
         storage_recordings_dir=os.getenv("STORAGE_RECORDINGS_DIR", "./storage/recordings"),
+        storage_sprint_reports_dir=os.getenv(
+            "STORAGE_SPRINT_REPORTS_DIR", "./storage/sprint_reports"
+        ),
         voice_upload_max_bytes=int(os.getenv("VOICE_UPLOAD_MAX_BYTES", str(200 * 1024 * 1024))),
+        sprint_report_upload_max_bytes=int(
+            os.getenv("SPRINT_REPORT_UPLOAD_MAX_BYTES", str(15 * 1024 * 1024))
+        ),
         recordings_s3_bucket=os.getenv("RECORDINGS_S3_BUCKET"),
         recordings_s3_region=os.getenv("RECORDINGS_S3_REGION"),
         recordings_s3_access_key=os.getenv("RECORDINGS_S3_ACCESS_KEY"),

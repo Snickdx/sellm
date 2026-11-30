@@ -25,11 +25,13 @@ facts:
   known_by: *id001
   disclosure: when_relevant
 - id: RP-FEAT-004
-  statement: Build a recursive coauthorship publication tree starting from one author (Composite-pattern
-    seam).
+  statement: Build a recursive coauthorship publication tree starting from one author, expanding publications
+    and co-authors up to a configured depth without re-expanding visited publications.
   category: feature
   status: clarified
   origin: instructor
-  rationale: Prescribed for example package; open for instructor verify/change.
-  known_by: *id001
+  rationale: Special Phase-2 starter feature aligned to the template seam; prescribed for persona elicitation.
+    Open for instructor verify/change.
+  known_by:
+  - research_admin
   disclosure: when_relevant

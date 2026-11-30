@@ -70,6 +70,8 @@ class MyGroupOut(BaseModel):
     participant_names: list[str] = Field(default_factory=list)
     can_edit_members: bool = False
     repository: dict | None = None
+    sprint_reports_ready: bool = False
+    sprint_reports: dict | None = None
 
 
 class UpdateGroupMembersRequest(BaseModel):
@@ -433,6 +435,10 @@ def _my_group_out(
         members = []
         names = list(team.participant_names or [])
         username = login_username
+    from app.services.sprint_report_store import bundle_summary, get_bundle
+
+    sprint_row = get_bundle(db, team.id)
+    sprint = bundle_summary(sprint_row)
     return MyGroupOut(
         team_id=team.id,
         group_name=team.name,
@@ -443,6 +449,8 @@ def _my_group_out(
         participant_names=names,
         can_edit_members=claim is not None,
         repository=_repo_payload(_latest_repo(db, team.id)),
+        sprint_reports_ready=bool(sprint.get("ready")),
+        sprint_reports=sprint,
     )
 
 

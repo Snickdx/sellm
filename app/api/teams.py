@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import secrets
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session, select
@@ -20,6 +20,11 @@ from app.models.exit import (
     RepositorySubmission,
     Team,
     TeamMember,
+)
+from app.services.sprint_report_store import (
+    bundle_summary,
+    get_bundle,
+    save_sprint_pdf,
 )
 from app.providers.github import get_repository_provider, parse_repo_url
 from app.repo.ingest import analyze_submission, analyze_submission_job
@@ -87,6 +92,8 @@ class TeamDetailOut(TeamOut):
     members: list[TeamMemberOut]
     roster_members: list[RosterMemberOut] = Field(default_factory=list)
     repository: dict | None = None
+    sprint_reports_ready: bool = False
+    sprint_reports: dict | None = None
 
 
 class GroupSetupRequest(BaseModel):
@@ -309,11 +316,14 @@ def _team_detail(db: Session, team: Team) -> TeamDetailOut:
         base.roster_member_ids = [m.id for m in roster_members if m.id]
     if not base.participant_names and roster_members:
         base.participant_names = [m.display_name for m in roster_members]
+    sprint = bundle_summary(get_bundle(db, team.id))
     return TeamDetailOut(
         **base.model_dump(),
         members=members,
         roster_members=roster_members,
         repository=_repo_out(_latest_repo(db, team.id)),
+        sprint_reports_ready=bool(sprint.get("ready")),
+        sprint_reports=sprint,
     )
 
 
@@ -662,6 +672,10 @@ def setup_my_group(
         )
     )
     db.commit()
+    from app.services.admin_group import ensure_admin_group
+
+    bind = db.get_bind()
+    ensure_admin_group(bind.engine if hasattr(bind, "engine") else bind)
     db.refresh(team)
     db.refresh(row)
 
@@ -712,3 +726,87 @@ def list_all_teams(
 ) -> list[TeamDetailOut]:
     teams = list(db.exec(select(Team).order_by(Team.created_at.desc())).all())
     return [_team_detail(db, t) for t in teams]
+
+
+@router.get("/teams/{team_id}/sprint-reports")
+def get_team_sprint_reports(
+    team_id: str,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    team = ensure_team_access(db, team_id, user)
+    return bundle_summary(get_bundle(db, team.id))
+
+
+@router.post("/teams/{team_id}/sprint-reports/{sprint_number}")
+async def upload_team_sprint_report(
+    team_id: str,
+    sprint_number: int,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    file: UploadFile = File(...),
+) -> dict:
+    team = ensure_team_access(db, team_id, user)
+    if sprint_number not in (1, 2, 3):
+        raise HTTPException(status_code=400, detail="sprint_number must be 1, 2, or 3")
+    raw = await file.read()
+    filename = (file.filename or f"sprint-{sprint_number}.pdf").strip() or f"sprint-{sprint_number}.pdf"
+    try:
+        row = save_sprint_pdf(
+            db,
+            team=team,
+            sprint_number=sprint_number,
+            filename=filename,
+            data=raw,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.add(
+        AuditEvent(
+            actor_id=user.id,
+            action="group.sprint_report.upload",
+            target_id=str(team.id),
+            metadata_json=f'{{"sprint":{sprint_number},"file":"{filename}"}}',
+        )
+    )
+    db.commit()
+    db.refresh(row)
+    return bundle_summary(row)
+
+
+@router.get("/teams/{team_id}/sprint-reports/{sprint_number}/file")
+def download_team_sprint_report(
+    team_id: str,
+    sprint_number: int,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Download an uploaded sprint-report PDF (admin or team member)."""
+    from fastapi.responses import FileResponse
+    from pathlib import Path
+
+    team = ensure_team_access(db, team_id, user)
+    if sprint_number not in (1, 2, 3):
+        raise HTTPException(status_code=400, detail="sprint_number must be 1, 2, or 3")
+    row = get_bundle(db, team.id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No sprint reports for this team")
+    report = next(
+        (
+            r
+            for r in (row.reports_json or [])
+            if int(r.get("sprint_number") or 0) == sprint_number
+        ),
+        None,
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail=f"Sprint {sprint_number} report not uploaded")
+    path = Path(str(report.get("stored_path") or ""))
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Sprint report file missing on disk")
+    filename = str(report.get("filename") or f"sprint-{sprint_number}.pdf")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=filename,
+    )

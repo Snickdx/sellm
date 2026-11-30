@@ -42,8 +42,8 @@ known_fact_ids:
 - RP-DATA-002
 - RP-IF-001
 - RP-VER-001
-uncertainty_policy: Admit unknowns; do not invent journal rankings, impact factors, or institutional
-  promotion rules beyond approved facts.
+uncertainty_policy: Admit unknowns; do not invent journal rankings, impact factors, or institutional promotion
+  rules beyond approved facts.
 referral_rules:
 - Refer promotion/tenure policy to faculty board (outside this system)
 - Refer full-text repository hosting to the library digital collections team
