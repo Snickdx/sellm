@@ -64,6 +64,7 @@ class MyGroupOut(BaseModel):
     team_id: str
     group_name: str
     scenario_slug: str | None = None
+    kind: str | None = None
     claim_id: str | None = None
     account_username: str | None = None
     members: list[GroupMemberOut] = Field(default_factory=list)
@@ -443,6 +444,7 @@ def _my_group_out(
         team_id=team.id,
         group_name=team.name,
         scenario_slug=team.scenario_slug,
+        kind=team.kind,
         claim_id=claim.id if claim else None,
         account_username=username,
         members=members,
@@ -463,6 +465,12 @@ def get_my_group(
     team = _first_team_for_user(db, user.id)
     if team is None:
         raise HTTPException(status_code=404, detail="No group yet — claim classmates from the landing page")
+    if (team.kind or "").strip() == "admin":
+        from app.services.admin_group import ensure_admin_exit_fixtures
+
+        ensure_admin_exit_fixtures(db, team)
+        db.commit()
+        db.refresh(team)
     claim = _claim_for_team(db, team.id, user.id)
     return _my_group_out(db, team, claim, login_username=user.username)
 

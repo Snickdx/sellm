@@ -16,6 +16,13 @@ def test_admin_accounts_share_a_group_for_exit_interviews(client):
     assert body["group_name"] == "Admins"
     assert body["participant_names"] == ["instructor"]
     assert body["team_id"]
+    assert body.get("kind") == "admin"
+    assert body.get("scenario_slug") == "library"
+    assert body.get("sprint_reports_ready") is True
+    assert (body.get("sprint_reports") or {}).get("pr_warnings") in (None, [])
+    repo = body.get("repository") or {}
+    assert repo.get("index_status") == "ready"
+    assert "fixture://" in (repo.get("github_url") or "")
 
     teams = client.get("/api/me/teams", headers=instructor)
     assert teams.status_code == 200, teams.text
@@ -56,3 +63,19 @@ def test_admin_accounts_share_a_group_for_exit_interviews(client):
     still = client.get("/api/me/group", headers=instructor)
     assert still.status_code == 200
     assert still.json()["participant_names"] == ["instructor"]
+
+
+def test_admin_can_start_exit_interview_without_uploads(client):
+    instructor = _login(client, "instructor", "instructor-dev")
+    group = client.get("/api/me/group", headers=instructor)
+    assert group.status_code == 200, group.text
+    team_id = group.json()["team_id"]
+    name = group.json()["participant_names"][0]
+
+    created = client.post(
+        f"/api/teams/{team_id}/exit-session",
+        headers=instructor,
+        json={"participant_names": [name], "questions_per_student": 1},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["id"]

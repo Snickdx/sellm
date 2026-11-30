@@ -138,7 +138,13 @@
     );
   }
 
+  function isAdminTestTeam() {
+    return (state.team?.kind || "").trim() === "admin" || Boolean(state.me?.is_admin);
+  }
+
   function setupReady() {
+    // Admin team fixtures (sample reports + fixture://demo) are ensured server-side
+    // on /teams/{id} and create_exit_session — once those land, these all flip true.
     return scenarioReady() && repoReady() && sprintReportsReady();
   }
 
@@ -1280,7 +1286,13 @@
     const select = $("exitIntervieweeName");
     if (select) select.focus();
     const setupHint = $("exitStartSetupHint");
-    if (setupHint) setupHint.hidden = setupReady();
+    if (setupHint) {
+      setupHint.hidden = setupReady();
+      if (isAdminTestTeam()) {
+        setupHint.innerHTML =
+          "Admin test mode uses sample sprint reports and <code>fixture://demo</code> (PR check skipped). Refresh if Start stays disabled.";
+      }
+    }
     syncStartSubmit();
   }
 
@@ -1329,12 +1341,16 @@
     if (sub) {
       if (!state.team?.name) {
         sub.textContent = "Start interview and review past sessions";
+      } else if (isAdminTestTeam() && setupReady()) {
+        sub.textContent = `${state.team.name} · sample fixtures ready`;
       } else if (!scenarioReady() && !repoReady()) {
         sub.textContent = `${state.team.name} · set scenario & repo in Group`;
       } else if (!scenarioReady()) {
         sub.textContent = `${state.team.name} · set scenario in Group`;
       } else if (!repoReady()) {
         sub.textContent = `${state.team.name} · repo not ready`;
+      } else if (!sprintReportsReady()) {
+        sub.textContent = `${state.team.name} · upload sprint reports in Group`;
       } else {
         sub.textContent = state.team.name;
       }

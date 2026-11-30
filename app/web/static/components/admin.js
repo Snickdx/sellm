@@ -157,8 +157,10 @@
   function budgetMeterMarkup(used, limit, { compact = false, label = "" } = {}) {
     const lim = Number(limit) || 0;
     const u = Math.max(0, Number(used) || 0);
+    // `.visible` is required — shell.css hides bare `.budget-meter` until shown in chat chrome.
+    const wrap = `budget-meter budget-meter-inline visible${compact ? " compact" : ""}`;
     if (lim <= 0) {
-      return `<div class="budget-meter budget-meter-inline${compact ? " compact" : ""}" data-level="none">
+      return `<div class="${wrap}" data-level="none">
         <div class="budget-meter-top">
           ${label ? `<span class="budget-meter-title">${escapeHtml(label)}</span>` : ""}
           <span class="budget-meter-stats">${fmtTokens(u)} used · no limit</span>
@@ -168,7 +170,7 @@
     const pctUsed = Math.min(100, Math.max(0, (u / lim) * 100));
     const level = budgetLevel(u, lim);
     const remaining = Math.max(0, lim - u);
-    return `<div class="budget-meter budget-meter-inline${compact ? " compact" : ""}" data-level="${level}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pctUsed)}" aria-valuetext="${Math.round(pctUsed)}% of budget used" aria-label="${escapeAttr(label || "Token budget")}">
+    return `<div class="${wrap}" data-level="${level}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pctUsed)}" aria-valuetext="${Math.round(pctUsed)}% of budget used" aria-label="${escapeAttr(label || "Token budget")}">
       <div class="budget-meter-top">
         ${label ? `<span class="budget-meter-title">${escapeHtml(label)}</span>` : `<span class="budget-meter-pct">${Math.round(pctUsed)}%</span>`}
         <span class="budget-meter-stats">${fmtTokens(remaining)} left · ${fmtTokens(u)} / ${fmtTokens(lim)}</span>
@@ -1561,52 +1563,48 @@
       const data = await api("/api/admin/tokens");
       const poolUsed = Number(data.total_tokens_used) || 0;
       const poolLimit = Number(data.total_token_limit) || 0;
+      const exhausted = Number(data.exhausted_users) || 0;
       const groups = Object.entries(data.by_group || {})
         .map(([name, g]) => {
+          const used = Number(g.tokens_used) || 0;
+          const limit = Number(g.token_limit) || 0;
+          const users = Number(g.users) || 0;
+          const pct = limit > 0 ? used / limit : 0;
+          return { name, used, limit, users, pct };
+        })
+        .sort((a, b) => b.pct - a.pct || b.used - a.used || a.name.localeCompare(b.name));
+      const nearExhausted = groups.filter((g) => g.limit > 0 && g.pct >= 0.85).length;
+
+      const groupCards = groups
+        .map((g) => {
+          const level = budgetLevel(g.used, g.limit);
           return `
-          <div class="stat token-group-stat">
-            <div class="label">${escapeHtml(name)}</div>
-            <div class="value" style="font-size:16px;">${g.users} users</div>
-            ${budgetMeterMarkup(g.tokens_used, g.token_limit, { compact: true })}
+          <div class="stat token-group-stat" data-level="${level}">
+            <div class="token-group-head">
+              <div class="label">${escapeHtml(g.name)}</div>
+              <div class="token-group-users">${g.users} user${g.users === 1 ? "" : "s"}</div>
+            </div>
+            ${budgetMeterMarkup(g.used, g.limit, { compact: true })}
           </div>`;
         })
         .join("");
 
-      const ranked = (data.users || [])
-        .slice()
-        .sort((a, b) => b.tokens_used - a.tokens_used)
-        .map((u) => {
-          return `
-            <button type="button" class="user-item token-user" data-id="${u.id}">
-              <div class="name">${escapeHtml(u.username)}
-                <span class="badge">${escapeHtml(u.role || (u.is_admin ? "admin" : "student"))}</span>
-              </div>
-              <div class="meta">${escapeHtml(u.group_name || "ungrouped")}</div>
-              ${budgetMeterMarkup(u.tokens_used, u.token_limit, { compact: true })}
-            </button>`;
-        })
-        .join("");
-
       detailBody.innerHTML = `
-        <div class="stats">
+        <div class="stats token-summary-stats">
           <div class="stat"><div class="label">Users</div><div class="value">${data.user_count}</div></div>
-          <div class="stat"><div class="label">Exhausted</div><div class="value">${data.exhausted_users}</div></div>
+          <div class="stat">
+            <div class="label">Exhausted</div>
+            <div class="value">${exhausted}</div>
+            <div class="token-summary-note">${nearExhausted} group${nearExhausted === 1 ? "" : "s"} ≥85%</div>
+          </div>
           <div class="stat token-pool-stat">
             <div class="label">Shared pool</div>
-            ${budgetMeterMarkup(poolUsed, poolLimit, { label: "All users" })}
+            ${budgetMeterMarkup(poolUsed, poolLimit, { label: "All accounts" })}
           </div>
         </div>
         <h3 style="font-size:14px;margin:16px 0 8px;">By group</h3>
-        <div class="stats">${groups || "<p class='meta'>No groups assigned yet.</p>"}</div>
-        <h3 style="font-size:14px;margin:16px 0 8px;">By user</h3>
-        <div id="tokenUserList" class="token-user-grid">${ranked || "<p class='meta'>No users.</p>"}</div>
+        <div class="token-group-grid">${groupCards || "<p class='meta'>No groups assigned yet.</p>"}</div>
       `;
-      detailBody.querySelectorAll(".token-user").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          selectedUserId = Number(btn.dataset.id);
-          setView("users");
-        });
-      });
     } catch (e) {
       detailBody.innerHTML = `<p class="status err">${escapeHtml(e.message)}</p>`;
     }

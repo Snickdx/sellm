@@ -162,3 +162,109 @@ def save_sprint_pdf(
     db.add(row)
     db.flush()
     return row
+
+
+def _sample_report(
+    sprint_number: int,
+    *,
+    owner: str,
+    with_pr: bool = True,
+) -> dict[str, Any]:
+    title = f"Implement feature sprint {sprint_number}"
+    pr = f"https://github.com/org/demo/pull/{sprint_number}" if with_pr else None
+    warnings: list[str] = []
+    if not with_pr:
+        warnings.append(
+            f"Implementation task #{sprint_number} {title!r} ({owner}) has no GitHub PR URL"
+        )
+    return {
+        "sprint_number": sprint_number,
+        "filename": f"sample-sprint-{sprint_number}.pdf",
+        "stored_path": "",
+        "uploaded_at": _utc_now().isoformat(),
+        "parse_status": "ok",
+        "error": None,
+        "warnings": warnings,
+        "tasks": [
+            {
+                "section": "planning",
+                "owner": owner,
+                "task_number": sprint_number,
+                "title": f"Plan {title}",
+                "link": "https://trello.com/c/sample",
+                "status": None,
+                "comments": None,
+                "pr_urls": [],
+                "is_implementation": False,
+            },
+            {
+                "section": "review",
+                "owner": owner,
+                "task_number": sprint_number,
+                "title": title,
+                "link": pr,
+                "status": "Completed",
+                "comments": "sample fixture",
+                "pr_urls": [pr] if pr else [],
+                "is_implementation": True,
+            },
+            {
+                "section": "review",
+                "owner": owner,
+                "task_number": 10 + sprint_number,
+                "title": f"Sprint {sprint_number} class diagram",
+                "link": None,
+                "status": "Completed",
+                "comments": "sample fixture",
+                "pr_urls": [],
+                "is_implementation": False,
+            },
+        ],
+    }
+
+
+def seed_sample_ready_bundle(
+    db: Session,
+    team: Team,
+    *,
+    owners: list[str] | None = None,
+    with_pr: bool = True,
+    force: bool = False,
+) -> SprintReportBundle:
+    """Install three ready sample sprint reports (for admin/test teams)."""
+    names = [n for n in (owners or enrolled_names_for_team(db, team)) if str(n).strip()]
+    if not names:
+        names = ["Admin"]
+    row = get_bundle(db, team.id)
+    if (
+        row is not None
+        and row.status == SprintReportStatus.ready.value
+        and not force
+        and len(row.reports_json or []) >= 3
+    ):
+        return row
+    reports = [
+        _sample_report(n, owner=names[(n - 1) % len(names)], with_pr=with_pr)
+        for n in (1, 2, 3)
+    ]
+    facts = rollup_facts(reports)
+    if with_pr:
+        facts["pr_warnings"] = []
+    if row is None:
+        row = SprintReportBundle(
+            team_id=team.id,
+            status=SprintReportStatus.ready.value,
+            reports_json=reports,
+            facts_json=facts,
+        )
+        db.add(row)
+    else:
+        row.reports_json = reports
+        row.facts_json = facts
+        row.status = SprintReportStatus.ready.value
+        row.updated_at = _utc_now()
+        flag_modified(row, "reports_json")
+        flag_modified(row, "facts_json")
+        db.add(row)
+    db.flush()
+    return row

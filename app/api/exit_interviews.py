@@ -203,6 +203,13 @@ def create_exit_session(
     db: Session = Depends(get_db),
 ) -> dict:
     team = _team_access(db, team_id, user)
+    if (team.kind or "").strip() == "admin":
+        # Admin test team: sample sprint PDFs + fixture://demo (PR warnings cleared).
+        from app.services.admin_group import ensure_admin_exit_fixtures
+
+        ensure_admin_exit_fixtures(db, team)
+        db.commit()
+        db.refresh(team)
     repo: RepositorySubmission | None = None
     if body.repository_submission_id:
         repo = db.get(RepositorySubmission, body.repository_submission_id)

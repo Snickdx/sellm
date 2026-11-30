@@ -83,6 +83,7 @@ class TeamOut(BaseModel):
     name: str
     scenario_slug: str | None
     scenario_version: str | None
+    kind: str | None = None
     roster_member_ids: list[str] = Field(default_factory=list)
     participant_names: list[str] = Field(default_factory=list)
     created_at: str | None
@@ -280,6 +281,7 @@ def _team_out(team: Team) -> TeamOut:
         name=team.name,
         scenario_slug=team.scenario_slug,
         scenario_version=team.scenario_version,
+        kind=team.kind,
         roster_member_ids=list(team.roster_member_ids or []),
         participant_names=list(team.participant_names or []),
         created_at=team.created_at.isoformat() if team.created_at else None,
@@ -546,6 +548,12 @@ def get_team(
     db: Session = Depends(get_db),
 ) -> TeamDetailOut:
     team = ensure_team_access(db, team_id, user)
+    if (team.kind or "").strip() == "admin":
+        from app.services.admin_group import ensure_admin_exit_fixtures
+
+        ensure_admin_exit_fixtures(db, team)
+        db.commit()
+        db.refresh(team)
     return _team_detail(db, team)
 
 

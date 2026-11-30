@@ -465,16 +465,27 @@ async def delete_user(user_id: int, request: Request):
 async def token_monitor(request: Request):
     _require_admin(request)
     store = _store(request)
-    summary = store.token_usage_summary()
     settings = store.get_app_settings()
     claimed = _claimed_group_names()
     users = [_user_summary(store, u, settings, claimed_groups=claimed) for u in store.list_users()]
+    total_limit = sum(int(u.token_limit or 0) for u in users)
+    total_used = sum(int(u.tokens_used or 0) for u in users)
+    exhausted = sum(
+        1 for u in users if int(u.token_limit or 0) > 0 and int(u.tokens_used or 0) >= int(u.token_limit or 0)
+    )
+    by_group: Dict[str, Dict[str, int]] = {}
+    for u in users:
+        key = (u.group_name or "").strip() or "(ungrouped)"
+        bucket = by_group.setdefault(key, {"users": 0, "tokens_used": 0, "token_limit": 0})
+        bucket["users"] += 1
+        bucket["tokens_used"] += int(u.tokens_used or 0)
+        bucket["token_limit"] += int(u.token_limit or 0)
     return AdminTokenSummary(
-        user_count=summary["user_count"],
-        total_token_limit=summary["total_token_limit"],
-        total_tokens_used=summary["total_tokens_used"],
-        exhausted_users=summary["exhausted_users"],
-        by_group=summary["by_group"],
+        user_count=len(users),
+        total_token_limit=total_limit,
+        total_tokens_used=total_used,
+        exhausted_users=exhausted,
+        by_group=by_group,
         users=users,
     )
 

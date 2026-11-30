@@ -375,6 +375,40 @@
         .stat .label { font-size: 11px; color: #64748b; text-transform: uppercase; }
         .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; color: #1e293b; }
         .stat.token-pool-stat { grid-column: span 2; min-width: 220px; }
+        .token-summary-note {
+            margin-top: 4px;
+            font-size: 11px;
+            color: #64748b;
+        }
+        .token-group-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        .token-group-stat .token-group-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 2px;
+        }
+        .token-group-stat .token-group-users {
+            font-size: 11px;
+            color: #64748b;
+            white-space: nowrap;
+        }
+        /* Admin meters must show even without chat chrome toggling .visible */
+        #view-admin .budget-meter,
+        .admin-embed .budget-meter,
+        .users-grid .budget-meter {
+            display: block;
+            margin: 8px 0 0;
+            padding: 0;
+            background: transparent;
+            border: none;
+            border-radius: 0;
+        }
         .budget-meter-inline {
             margin-top: 8px;
         }
