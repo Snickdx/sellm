@@ -20,6 +20,7 @@ router = APIRouter(tags=["pages"])
 ADMIN_VIEW_REDIRECTS = {
     "users": "/admin/users",
     "transcripts": "/admin/transcripts",
+    "exits": "/admin/exit-interviews",
     "roster": "/admin/roster",
     "teams": "/admin/teams",
     "tokens": "/admin/tokens",
@@ -518,6 +519,7 @@ def _admin_workspace(request: Request, view: str):
     page = {
         "users": "admin_users",
         "transcripts": "admin_transcripts",
+        "exits": "admin_exits",
         "roster": "admin_roster",
         "teams": "admin_teams",
         "tokens": "admin_tokens",
@@ -539,6 +541,11 @@ async def admin_users(request: Request):
 @router.get("/admin/transcripts")
 async def admin_transcripts(request: Request):
     return _admin_workspace(request, "transcripts")
+
+
+@router.get("/admin/exit-interviews")
+async def admin_exit_interviews(request: Request):
+    return _admin_workspace(request, "exits")
 
 
 @router.post("/admin/users")

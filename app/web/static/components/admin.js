@@ -33,6 +33,8 @@
   let selectedTranscriptUserId = null;
   let selectedTeamId = null;
   let selectedRosterId = null;
+  let selectedExitTeamId = null;
+  let selectedExitSessionId = null;
   let scenariosCache = null;
   let llmChoices = [];
   let appSettings = null;
@@ -67,6 +69,7 @@
   const VIEW_PATHS = {
     users: "/admin/users",
     transcripts: "/admin/transcripts",
+    exits: "/admin/exit-interviews",
     roster: "/admin/roster",
     teams: "/admin/teams",
     tokens: "/admin/tokens",
@@ -74,17 +77,50 @@
     defaults: "/admin/defaults",
   };
   const ADMIN_VIEWS = Object.keys(VIEW_PATHS);
+  const EXIT_STATUS_LABELS = {
+    scheduled: "Scheduled",
+    consent: "Awaiting consent",
+    introductions: "Starting",
+    student_turn: "In progress",
+    question: "In progress",
+    optional_probe: "In progress",
+    response: "In progress",
+    evidence_recorded: "In progress",
+    next_student: "In progress",
+    closing: "Closing",
+    processing: "Audit in progress",
+    lecturer_review: "Completed",
+    finalized: "Finalized",
+    paused: "Paused",
+  };
 
   function viewFromPath(pathname) {
     const p = (pathname || "").replace(/\/+$/, "") || "/";
     if (p === "/admin" || p === "/admin/users") return "users";
     if (p === "/admin/transcripts") return "transcripts";
+    if (p === "/admin/exit-interviews") return "exits";
     if (p === "/admin/roster") return "roster";
     if (p === "/admin/teams") return "teams";
     if (p === "/admin/tokens") return "tokens";
     if (p === "/admin/app-keys") return "appkeys";
     if (p === "/admin/defaults") return "defaults";
     return null;
+  }
+
+  function exitsUrl({ teamId, sessionId } = {}) {
+    const params = new URLSearchParams();
+    const tid = teamId !== undefined ? teamId : selectedExitTeamId;
+    const sid = sessionId !== undefined ? sessionId : selectedExitSessionId;
+    if (tid) params.set("team", tid);
+    if (sid) params.set("session", sid);
+    const qs = params.toString();
+    return qs ? `/admin/exit-interviews?${qs}` : "/admin/exit-interviews";
+  }
+
+  function readExitQuery() {
+    const params = new URLSearchParams(window.location.search);
+    selectedExitTeamId = params.get("team") || selectedExitTeamId;
+    selectedExitSessionId = params.get("session") || selectedExitSessionId;
   }
 
   function transcriptsUrl({ group, userId, chatId } = {}) {
@@ -238,7 +274,7 @@
     if (!adminShell) return;
     adminShell.classList.toggle("with-list", mode === "list");
     adminShell.classList.toggle("users-wide", mode === "users");
-    adminShell.classList.toggle("transcripts-wide", mode === "transcripts");
+    adminShell.classList.toggle("transcripts-wide", mode === "transcripts" || mode === "exits");
     const fab = document.getElementById("createTeamFab");
     if (fab) fab.hidden = mode !== "list";
   }
@@ -251,7 +287,7 @@
     });
   }
 
-  function setView(next, { group = null, preserveTranscript = false } = {}) {
+  function setView(next, { group = null, preserveTranscript = false, preserveExit = false } = {}) {
     view = next;
     if (view !== "transcripts") {
       selectedConversationId = null;
@@ -263,6 +299,12 @@
       selectedTranscriptGroup = group || selectedTranscriptGroup;
     } else if (group) {
       selectedTranscriptGroup = group;
+    }
+    if (view !== "exits") {
+      selectedExitTeamId = null;
+      selectedExitSessionId = null;
+    } else if (!preserveExit) {
+      selectedExitSessionId = null;
     }
     if (view !== "teams") {
       selectedTeamId = null;
@@ -278,7 +320,9 @@
     const dest =
       view === "transcripts"
         ? transcriptsUrl({ group: selectedTranscriptGroup })
-        : VIEW_PATHS[view] || "/admin/users";
+        : view === "exits"
+          ? exitsUrl()
+          : VIEW_PATHS[view] || "/admin/users";
     if (`${location.pathname}${location.search}` !== dest) {
       history.replaceState(null, "", dest);
     }
@@ -2432,6 +2476,241 @@
     }
   }
 
+  function formatExitStatus(status) {
+    const key = String(status || "").trim();
+    return EXIT_STATUS_LABELS[key] || key.replace(/_/g, " ") || "—";
+  }
+
+  function formatExitCompetency(c) {
+    return String(c || "")
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  function exitReportSummaryHtml(report) {
+    const rows = report?.assessments || [];
+    if (!rows.length) return `<p class="hint">No assessment yet.</p>`;
+    return rows
+      .map((a) => {
+        const scores = a.provisional_scores || {};
+        const overall = scores.overall ?? scores.total ?? null;
+        const comps = scores.competencies || scores.by_competency || {};
+        const compBits = Object.entries(comps)
+          .slice(0, 6)
+          .map(
+            ([k, v]) =>
+              `<span class="badge">${escapeHtml(formatExitCompetency(k))}: ${escapeHtml(
+                typeof v === "object" ? v?.score ?? v?.band ?? JSON.stringify(v) : v,
+              )}</span>`,
+          )
+          .join(" ");
+        return `<div class="exit-assess-card">
+          <div class="name">${escapeHtml(a.display_name || a.student_id || "Student")}
+            ${a.provisional ? '<span class="badge warn">provisional</span>' : '<span class="badge">final</span>'}
+          </div>
+          <div class="meta">${overall != null ? `Overall ${escapeHtml(overall)}` : "No overall score"} · ${escapeHtml(a.review_status || "")}</div>
+          <div class="exit-assess-comps">${compBits || "<span class='meta'>No competency breakdown</span>"}</div>
+          ${a.reviewer_notes ? `<p class="hint">${escapeHtml(a.reviewer_notes)}</p>` : ""}
+        </div>`;
+      })
+      .join("");
+  }
+
+  function exitSessionDetailHtml(detail, report) {
+    const names = (detail?.participants || [])
+      .map((p) => p.display_name)
+      .filter(Boolean)
+      .join(", ");
+    const qs = [...(detail?.questions || [])].sort(
+      (a, b) => (a.sequence ?? 0) - (b.sequence ?? 0),
+    );
+    const items = qs.length
+      ? qs
+          .map((q, idx) => {
+            const path = q.code_refs?.path
+              ? `<p class="hint" style="margin:4px 0 0">${escapeHtml(String(q.code_refs.path))}${
+                  Array.isArray(q.code_refs.line_range)
+                    ? `:${q.code_refs.line_range[0]}-${q.code_refs.line_range[1]}`
+                    : ""
+                }</p>`
+              : "";
+            const answers = q.answers?.length
+              ? q.answers
+                  .map(
+                    (a) =>
+                      `<p class="past-answer">${a.is_probe ? "Probe: " : "Answer: "}${escapeHtml(a.text)}</p>`,
+                  )
+                  .join("")
+              : `<p class="hint">No answer recorded.</p>`;
+            return `<article class="transcript-item exit-q-item">
+              <header>Q${idx + 1}. ${escapeHtml(formatExitCompetency(q.competency))} · ${escapeHtml(q.difficulty || "")} · ${escapeHtml(q.status || "")}</header>
+              <p class="transcript-q">${escapeHtml(q.prompt || "")}</p>
+              ${path}${answers}
+            </article>`;
+          })
+          .join("")
+      : `<p class="hint">No questions in this session.</p>`;
+    return `
+      <div class="exit-detail">
+        <div class="exit-detail-toolbar">
+          <div>
+            <div class="name">${escapeHtml(names || "Interview")}</div>
+            <div class="meta">${escapeHtml(formatExitStatus(detail?.status))} · ${qs.length} question${qs.length === 1 ? "" : "s"}</div>
+          </div>
+          <div class="exit-detail-actions">
+            <a class="btn btn-secondary" href="/teams/${encodeURIComponent(detail.team_id)}/exit?session=${encodeURIComponent(detail.id)}" target="_blank" rel="noopener">Open live view</a>
+          </div>
+        </div>
+        <section class="exit-detail-section">
+          <h3>Provisional summary</h3>
+          ${exitReportSummaryHtml(report)}
+        </section>
+        <section class="exit-detail-section">
+          <h3>Question &amp; answer</h3>
+          ${items}
+        </section>
+      </div>`;
+  }
+
+  async function selectExitSession(sessionId) {
+    selectedExitSessionId = sessionId;
+    history.replaceState(null, "", exitsUrl());
+    const panel = document.getElementById("exitInterviewPanel");
+    const header = document.getElementById("exitInterviewHeader");
+    if (header) header.textContent = "Interview";
+    if (!panel) return;
+    panel.innerHTML = `<p class="status" style="padding:14px">Loading…</p>`;
+    try {
+      const [detail, report] = await Promise.all([
+        api(`/api/exit-sessions/${encodeURIComponent(sessionId)}`),
+        api(`/api/exit-sessions/${encodeURIComponent(sessionId)}/report`).catch(() => null),
+      ]);
+      const names = (detail.participants || [])
+        .map((p) => p.display_name)
+        .filter(Boolean)
+        .join(", ");
+      if (header) header.textContent = names || "Interview";
+      panel.innerHTML = exitSessionDetailHtml(detail, report);
+    } catch (e) {
+      panel.innerHTML = `<p class="status err" style="padding:14px">${escapeHtml(e.message)}</p>`;
+    }
+  }
+
+  async function loadExitSessionsForTeam(teamId) {
+    const list = document.getElementById("exitSessionList");
+    if (!list) return;
+    list.innerHTML = `<p class="transcripts-empty">Loading…</p>`;
+    try {
+      const sessions = await api(`/api/teams/${encodeURIComponent(teamId)}/exit-sessions`);
+      if (!sessions.length) {
+        list.innerHTML = `<p class="transcripts-empty">No exit interviews for this group.</p>`;
+        document.getElementById("exitInterviewPanel").innerHTML =
+          `<div class="empty-transcript">Select an interview.</div>`;
+        selectedExitSessionId = null;
+        history.replaceState(null, "", exitsUrl({ sessionId: null }));
+        return;
+      }
+      if (
+        !selectedExitSessionId ||
+        !sessions.some((s) => s.id === selectedExitSessionId)
+      ) {
+        selectedExitSessionId = sessions[0].id;
+      }
+      list.innerHTML = "";
+      sessions.forEach((s) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className =
+          "convo-item" + (s.id === selectedExitSessionId ? " active" : "");
+        btn.dataset.session = s.id;
+        const who = (s.participant_names || []).join(", ") || s.id.slice(0, 8);
+        const when = s.created_at ? String(s.created_at).replace("T", " ").slice(0, 16) : "";
+        btn.innerHTML = `
+          <div class="name">${escapeHtml(who)}</div>
+          <div class="meta">${escapeHtml(formatExitStatus(s.status))}${when ? ` · ${escapeHtml(when)}` : ""}</div>
+        `;
+        btn.addEventListener("click", () => {
+          list.querySelectorAll(".convo-item").forEach((el) => el.classList.remove("active"));
+          btn.classList.add("active");
+          void selectExitSession(s.id);
+        });
+        list.appendChild(btn);
+      });
+      history.replaceState(null, "", exitsUrl());
+      await selectExitSession(selectedExitSessionId);
+    } catch (e) {
+      list.innerHTML = `<p class="status err" style="padding:14px">${escapeHtml(e.message)}</p>`;
+    }
+  }
+
+  async function renderExitsBrowser() {
+    detailTitle.textContent = "Exit interviews";
+    detailBody.innerHTML = `<p class="status">Loading groups…</p>`;
+    try {
+      const groups = await api("/api/admin/exit-interviews/groups");
+      if (!selectedExitTeamId && groups.length) {
+        selectedExitTeamId = groups[0].team_id;
+      } else if (
+        selectedExitTeamId &&
+        groups.length &&
+        !groups.some((g) => g.team_id === selectedExitTeamId)
+      ) {
+        selectedExitTeamId = groups[0].team_id;
+        selectedExitSessionId = null;
+      }
+      detailBody.innerHTML = `
+        <div class="transcripts-browser exit-interviews-browser">
+          <section class="transcripts-pane" aria-label="Groups">
+            <header>Groups</header>
+            <div id="exitGroupList" class="transcripts-pane-body"></div>
+          </section>
+          <section class="transcripts-pane" aria-label="Interviews">
+            <header>Interviews</header>
+            <div id="exitSessionList" class="transcripts-pane-body"></div>
+          </section>
+          <section class="transcripts-pane transcripts-chat-pane" aria-label="Selected interview">
+            <header id="exitInterviewHeader">Interview</header>
+            <div id="exitInterviewPanel" class="exit-interview-panel"></div>
+          </section>
+        </div>
+      `;
+      const groupList = document.getElementById("exitGroupList");
+      if (!groups.length) {
+        groupList.innerHTML = `<p class="transcripts-empty">No groups yet.</p>`;
+        document.getElementById("exitSessionList").innerHTML =
+          `<p class="transcripts-empty">No interviews.</p>`;
+        document.getElementById("exitInterviewPanel").innerHTML =
+          `<div class="empty-transcript">No exit interviews yet.</div>`;
+        return;
+      }
+      groups.forEach((g) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className =
+          "group-item" + (g.team_id === selectedExitTeamId ? " active" : "");
+        btn.dataset.team = g.team_id;
+        const scenario = g.scenario_slug ? ` · ${g.scenario_slug}` : "";
+        btn.innerHTML = `
+          <div class="name">${escapeHtml(g.name)}${g.kind === "admin" ? ' <span class="badge">admin</span>' : ""}</div>
+          <div class="meta">${g.session_count} interview${g.session_count === 1 ? "" : "s"} · ${g.member_count} member${g.member_count === 1 ? "" : "s"}${escapeHtml(scenario)}</div>
+        `;
+        btn.addEventListener("click", () => {
+          selectedExitTeamId = g.team_id;
+          selectedExitSessionId = null;
+          groupList.querySelectorAll(".group-item").forEach((el) => el.classList.remove("active"));
+          btn.classList.add("active");
+          history.replaceState(null, "", exitsUrl({ sessionId: null }));
+          void loadExitSessionsForTeam(g.team_id);
+        });
+        groupList.appendChild(btn);
+      });
+      history.replaceState(null, "", exitsUrl());
+      await loadExitSessionsForTeam(selectedExitTeamId);
+    } catch (e) {
+      detailBody.innerHTML = `<p class="status err">${escapeHtml(e.message)}</p>`;
+    }
+  }
+
   async function render() {
     if (view === "users") {
       setLayout("users");
@@ -2440,6 +2719,9 @@
     } else if (view === "transcripts") {
       setLayout("transcripts");
       await renderTranscriptsBrowser();
+    } else if (view === "exits") {
+      setLayout("exits");
+      await renderExitsBrowser();
     } else if (view === "roster") {
       setLayout("list");
       await renderRoster();
@@ -2480,6 +2762,9 @@
     }
     if (view === "transcripts") {
       readTranscriptQuery();
+    }
+    if (view === "exits") {
+      readExitQuery();
     }
 
     if (embedded) {

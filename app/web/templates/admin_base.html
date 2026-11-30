@@ -2,7 +2,7 @@
 {% block title %}Admin · sellm{% endblock %}
 {% block description %}Instructor admin for sellm course operations.{% endblock %}
 {% block head_extra %}
-<link rel="stylesheet" href="/static/components/admin.css?v=10" />
+<link rel="stylesheet" href="/static/components/admin.css?v=11" />
 {% endblock %}
 
 {% block main %}
@@ -18,6 +18,7 @@
     <div class="child-tab-bar" role="tablist" aria-label="Admin sections">
       <button type="button" data-view="users" class="active" role="tab" aria-selected="true">Users</button>
       <button type="button" data-view="transcripts" role="tab" aria-selected="false">Transcripts</button>
+      <button type="button" data-view="exits" role="tab" aria-selected="false">Exit interviews</button>
       <button type="button" data-view="roster" role="tab" aria-selected="false">Class roster</button>
       <button type="button" data-view="teams" role="tab" aria-selected="false">Teams</button>
       <button type="button" data-view="tokens" role="tab" aria-selected="false">Token monitor</button>
@@ -68,5 +69,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script src="/static/components/admin.js?v=35"></script>
+<script src="/static/components/admin.js?v=36"></script>
 {% endblock %}

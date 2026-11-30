@@ -16,6 +16,7 @@ from app.api.schemas import (
     AdminAppSettingsUpdate,
     AdminConversationDetail,
     AdminConversationSummary,
+    AdminExitGroupOut,
     AdminTokenSummary,
     AdminTranscriptGroupOut,
     AdminUserCreateRequest,
@@ -34,7 +35,14 @@ from app.security.secret_store import (
     mask_secret,
 )
 from app.db import get_engine
-from app.models.exit import AuditEvent, ClassStudent, GroupClaim, TeamMember
+from app.models.exit import (
+    AuditEvent,
+    ClassStudent,
+    ExitInterviewSession,
+    GroupClaim,
+    Team,
+    TeamMember,
+)
 from app.storage.conversation_store import (
     ROLE_ADMIN,
     ROLE_STUDENT,
@@ -496,6 +504,44 @@ def _user_group_label(user, claimed_groups: Dict[int, str] | None = None) -> str
         if claimed:
             return claimed
     return (getattr(user, "group_name", None) or "").strip() or "(ungrouped)"
+
+
+@router.get("/exit-interviews/groups", response_model=List[AdminExitGroupOut])
+async def list_exit_interview_groups(request: Request):
+    """Teams with exit-interview session counts for the admin browser."""
+    _require_admin(request)
+    engine = get_engine()
+    with Session(engine) as db:
+        teams = list(db.exec(select(Team).order_by(Team.name)).all())
+        members = list(db.exec(select(TeamMember)).all())
+        sessions = list(db.exec(select(ExitInterviewSession)).all())
+    member_counts: Dict[str, int] = {}
+    for m in members:
+        member_counts[str(m.team_id)] = member_counts.get(str(m.team_id), 0) + 1
+    session_counts: Dict[str, int] = {}
+    for s in sessions:
+        session_counts[str(s.team_id)] = session_counts.get(str(s.team_id), 0) + 1
+    out: List[AdminExitGroupOut] = []
+    for team in teams:
+        tid = str(team.id)
+        out.append(
+            AdminExitGroupOut(
+                team_id=tid,
+                name=team.name,
+                scenario_slug=team.scenario_slug,
+                kind=team.kind,
+                session_count=int(session_counts.get(tid, 0)),
+                member_count=int(member_counts.get(tid, 0)),
+            )
+        )
+    out.sort(
+        key=lambda g: (
+            -(g.session_count),
+            (g.kind or "") != "admin",
+            (g.name or "").casefold(),
+        )
+    )
+    return out
 
 
 @router.get("/transcripts/groups", response_model=List[AdminTranscriptGroupOut])

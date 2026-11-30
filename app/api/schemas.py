@@ -256,6 +256,15 @@ class AdminTranscriptGroupOut(BaseModel):
     usernames: List[str] = []
 
 
+class AdminExitGroupOut(BaseModel):
+    team_id: str
+    name: str
+    scenario_slug: Optional[str] = None
+    kind: Optional[str] = None
+    session_count: int = 0
+    member_count: int = 0
+
+
 class AdminConversationDetail(BaseModel):
     id: str
     title: str
