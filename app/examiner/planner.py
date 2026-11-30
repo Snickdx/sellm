@@ -40,7 +40,25 @@ def _designish_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _impl_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [t for t in tasks if t.get("is_implementation")]
+    impl = [t for t in tasks if t.get("is_implementation")]
+    # Prefer later sprints (freshest ownership claims).
+    impl.sort(key=lambda t: int(t.get("sprint_number") or 0), reverse=True)
+    return impl
+
+
+def _resolve_member_tasks(
+    facts: dict[str, Any] | None,
+    display_name: str | None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Return (tasks, matched_member). Falls back to team outputs when name misses."""
+    facts = facts or {}
+    name = (display_name or "").strip()
+    if name:
+        matched = member_facts_for(facts, name)
+        if matched:
+            return list(matched), True
+    team = list(facts.get("team_outputs") or [])
+    return team, False
 
 
 def _focus_rank(path: str, focus_paths: list[str]) -> int | None:
@@ -172,12 +190,19 @@ def _build_pattern_question(
     index: dict[str, Any],
     offset: int,
     sha: str,
+    member_tasks: list[dict[str, Any]] | None = None,
+    sprint_facts: dict[str, Any] | None = None,
+    display_name: str | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     special = focus["special_feature"]
     title = focus["title"]
     paths = list(focus.get("focus_paths") or [])
     sym = _pick_symbol(index, offset, paths) or _pick_app_file(index, offset, paths)
     uncertainty: str | None = None
+    tasks = list(member_tasks or []) or list((sprint_facts or {}).get("team_outputs") or [])
+    design = _designish_tasks(tasks)
+    impl = _impl_tasks(tasks)
+    sprint_cite = _task_label(design[0]) if design else (_task_label(impl[0]) if impl else None)
 
     if sym and "name" in sym:
         cite = (
@@ -198,13 +223,23 @@ def _build_pattern_question(
         refs = _empty_ref(sha)
         hypo = True
 
-    # One ask; follow_ups are skip-alternates (still one ask each).
-    prompt = f"For «{special}» in {title}, what inherited weakness did your team target?"
-    follow_ups = [
-        f"Which design pattern did you identify for «{special}» in {title}, and why that one?",
-        f"Where do the pattern participants show up around {cite}?",
-        f"What would break in «{special}» if you had kept the inherited structure?",
-    ]
+    if sprint_cite:
+        prompt = (
+            f"In sprint report task «{sprint_cite}», what inherited weakness in «{special}» "
+            f"({title}) did your team target?"
+        )
+        follow_ups = [
+            f"Which design pattern did «{sprint_cite}» push you toward for «{special}», and why?",
+            f"Where do the pattern participants show up around {cite}?",
+            f"What would break in «{special}» if you had kept the inherited structure?",
+        ]
+    else:
+        prompt = f"For «{special}» in {title}, what inherited weakness did your team target?"
+        follow_ups = [
+            f"Which design pattern did you identify for «{special}» in {title}, and why that one?",
+            f"Where do the pattern participants show up around {cite}?",
+            f"What would break in «{special}» if you had kept the inherited structure?",
+        ]
 
     q = _question(
         competency="special_feature_pattern",
@@ -239,6 +274,8 @@ def _build_design_to_code_question(
     file_rec = _pick_app_file(index, offset, paths) or _pick_file(index, offset, paths)
     uncertainty: str | None = None
     tasks = list(member_tasks or [])
+    if not tasks:
+        tasks = list((sprint_facts or {}).get("team_outputs") or [])
     design_tasks = _designish_tasks(tasks)
     team_s1 = [
         t
@@ -256,8 +293,8 @@ def _build_design_to_code_question(
         path = file_rec["path"]
         if design_cite:
             prompt = (
-                f"Looking at `{path}`, what design decision from your sprint report task "
-                f"«{design_cite}» for «{special}» does this file embody?"
+                f"Sprint report task «{design_cite}»: looking at `{path}`, which design decision "
+                f"for «{special}» from that task does this file embody?"
             )
         else:
             prompt = (
@@ -271,7 +308,7 @@ def _build_design_to_code_question(
         uncertainty = f"No files for design_to_code question (student {uid})."
         if design_cite:
             prompt = (
-                f"From your sprint report task «{design_cite}», name one class or relationship "
+                f"Sprint report task «{design_cite}»: name one class or relationship "
                 f"for «{special}» that you can still point to in the code."
             )
         else:
@@ -328,7 +365,10 @@ def _build_ownership_question(
     paths = list(focus.get("focus_paths") or [])
     sym = _pick_symbol(index, offset + 1, paths) or _pick_app_file(index, offset + 1, paths)
     uncertainty: str | None = None
-    impl = _impl_tasks(list(member_tasks or []))
+    pool = list(member_tasks or [])
+    if not pool:
+        pool = list((sprint_facts or {}).get("team_outputs") or [])
+    impl = _impl_tasks(pool)
     owned = impl[0] if impl else None
     owned_label = _task_label(owned) if owned else None
     pr = (owned.get("pr_urls") or [None])[0] if owned else None
@@ -336,7 +376,7 @@ def _build_ownership_question(
     if sym and "name" in sym:
         if owned_label:
             prompt = (
-                f"For sprint task «{owned_label}», what did you personally change in "
+                f"Sprint report task «{owned_label}»: what did you personally change in "
                 f"`{sym['name']}` (`{sym['path']}`) for «{special}»?"
             )
         else:
@@ -355,7 +395,7 @@ def _build_ownership_question(
     elif sym:
         if owned_label:
             prompt = (
-                f"For sprint task «{owned_label}», what did you personally contribute in "
+                f"Sprint report task «{owned_label}»: what did you personally contribute in "
                 f"`{sym['path']}` for «{special}»?"
             )
         else:
@@ -370,7 +410,7 @@ def _build_ownership_question(
         uncertainty = f"No code for feature_ownership question (student {uid})."
         if owned_label:
             prompt = (
-                f"For sprint task «{owned_label}», name one code path you personally "
+                f"Sprint report task «{owned_label}»: name one code path you personally "
                 f"implemented for «{special}»."
             )
         else:
@@ -419,6 +459,9 @@ def _build_testing_question(
     index: dict[str, Any],
     offset: int,
     sha: str,
+    member_tasks: list[dict[str, Any]] | None = None,
+    sprint_facts: dict[str, Any] | None = None,
+    display_name: str | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     special = focus["special_feature"]
     test = _pick_test(index, offset)
@@ -470,6 +513,9 @@ def _build_verification_question(
     index: dict[str, Any],
     offset: int,
     sha: str,
+    member_tasks: list[dict[str, Any]] | None = None,
+    sprint_facts: dict[str, Any] | None = None,
+    display_name: str | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     special = focus["special_feature"]
     paths = list(focus.get("focus_paths") or [])
@@ -524,6 +570,16 @@ _BUILDERS = (
     ("verification", _build_verification_question),
 )
 
+# When sprint reports are present, ask ownership/design first so short interviews
+# (questions_per_student=3) actually cite report tasks instead of only the pattern stem.
+_BUILDERS_WITH_SPRINT = (
+    ("feature_ownership", _build_ownership_question),
+    ("design_to_code", _build_design_to_code_question),
+    ("special_feature_pattern", _build_pattern_question),
+    ("testing", _build_testing_question),
+    ("verification", _build_verification_question),
+)
+
 
 def generate_question_plan(
     *,
@@ -537,13 +593,16 @@ def generate_question_plan(
     """
     Build a COMP 3613 contribution tree per student.
 
-    Order is fixed; `questions_per_student` takes the first N competencies
-    (default: all five). Each prompt asks one thing; `follow_ups` are
+    With sprint-report facts, ownership/design are asked before pattern so the
+    first questions cite real report tasks. `questions_per_student` takes the
+    first N competencies. Each prompt asks one thing; `follow_ups` are
     single-ask alternates injected when the student skips.
     """
     sha = str(index.get("commit_sha") or "")
     focus = resolve_scenario_focus(scenario_slug)
-    tree = list(_BUILDERS)
+    facts = sprint_facts or {}
+    has_sprint = bool(facts.get("team_outputs"))
+    tree = list(_BUILDERS_WITH_SPRINT if has_sprint else _BUILDERS)
     if questions_per_student is not None:
         tree = tree[: max(1, questions_per_student)]
 
@@ -551,7 +610,6 @@ def generate_question_plan(
     coverage: dict[str, list[str]] = {str(uid): [] for uid in participant_user_ids}
     uncertainties: list[str] = []
     names = list(participant_names or [])
-    facts = sprint_facts or {}
 
     if not (index.get("files") or []):
         uncertainties.append("Repository index has no files; questions marked hypothetical where needed.")
@@ -566,7 +624,7 @@ def generate_question_plan(
             "provisional scoring will lack pattern/defect gold."
         )
 
-    if not facts.get("team_outputs"):
+    if not has_sprint:
         uncertainties.append("No sprint-report facts available; using generic sprint wording.")
 
     sprint_context: dict[str, Any] = {"by_participant": {}}
@@ -574,33 +632,31 @@ def generate_question_plan(
     for student_offset, user_id in enumerate(participant_user_ids):
         uid = str(user_id)
         display_name = names[student_offset] if student_offset < len(names) else ""
-        member_tasks = member_facts_for(facts, display_name) if display_name else []
+        member_tasks, matched = _resolve_member_tasks(facts, display_name)
+        if has_sprint and display_name and not matched:
+            uncertainties.append(
+                f"No sprint-report owner match for {display_name!r}; using team sprint tasks."
+            )
+        # Prefer matched member tasks for builders; empty list triggers team fallback inside builders.
+        builder_tasks = member_tasks if matched else []
         sprint_context["by_participant"][uid] = {
             "display_name": display_name,
+            "matched_member": matched,
             "task_count": len(member_tasks),
-            "implementation_tasks": [
-                _task_label(t) for t in _impl_tasks(member_tasks)[:5]
-            ],
+            "implementation_tasks": [_task_label(t) for t in _impl_tasks(member_tasks)[:5]],
         }
         for comp_offset, (competency, builder) in enumerate(tree):
             idx = student_offset + comp_offset
-            kwargs: dict[str, Any] = {
-                "uid": uid,
-                "focus": focus,
-                "index": index,
-                "offset": idx,
-                "sha": sha,
-            }
-            # Newer builders accept sprint context; older ones ignore via TypeError fallback.
-            try:
-                q, uncertainty = builder(
-                    **kwargs,
-                    member_tasks=member_tasks,
-                    sprint_facts=facts,
-                    display_name=display_name or None,
-                )
-            except TypeError:
-                q, uncertainty = builder(**kwargs)
+            q, uncertainty = builder(
+                uid=uid,
+                focus=focus,
+                index=index,
+                offset=idx,
+                sha=sha,
+                member_tasks=builder_tasks,
+                sprint_facts=facts,
+                display_name=display_name or None,
+            )
             assert q["competency"] == competency
             if uncertainty:
                 uncertainties.append(uncertainty)
@@ -623,7 +679,7 @@ def generate_question_plan(
         "questions": ordered,
         "coverage": coverage,
         "uncertainties": uncertainties,
-        "planner_version": "comp3613-planner-v4-sprint-reports",
+        "planner_version": "comp3613-planner-v5-sprint-reports",
         "has_judge_knowledge": bool(focus.get("has_judge_knowledge")),
         "sprint_context": sprint_context,
     }

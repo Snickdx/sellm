@@ -170,7 +170,14 @@ def _sample_report(
     owner: str,
     with_pr: bool = True,
 ) -> dict[str, Any]:
-    title = f"Implement feature sprint {sprint_number}"
+    # Distinct per-sprint titles so exit prompts visibly change with fixtures.
+    titles = {
+        1: "Implement workshop booking conflict check",
+        2: "Implement booking confirmation emails",
+        3: "Implement admin override for waitlist",
+    }
+    title = titles.get(sprint_number, f"Implement feature sprint {sprint_number}")
+    diagram = f"Sprint {sprint_number} class diagram for booking domain"
     pr = f"https://github.com/org/demo/pull/{sprint_number}" if with_pr else None
     warnings: list[str] = []
     if not with_pr:
@@ -212,7 +219,7 @@ def _sample_report(
                 "section": "review",
                 "owner": owner,
                 "task_number": 10 + sprint_number,
-                "title": f"Sprint {sprint_number} class diagram",
+                "title": diagram,
                 "link": None,
                 "status": "Completed",
                 "comments": "sample fixture",
@@ -242,7 +249,14 @@ def seed_sample_ready_bundle(
         and not force
         and len(row.reports_json or []) >= 3
     ):
-        return row
+        # Refresh stale admin samples that still use the old generic titles.
+        titles = " ".join(
+            str(t.get("title") or "")
+            for r in (row.reports_json or [])
+            for t in (r.get("tasks") or [])
+        )
+        if "Implement feature sprint" not in titles:
+            return row
     reports = [
         _sample_report(n, owner=names[(n - 1) % len(names)], with_pr=with_pr)
         for n in (1, 2, 3)

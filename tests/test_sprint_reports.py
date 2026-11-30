@@ -58,10 +58,16 @@ def test_planner_uses_member_sprint_task_in_ownership_prompt():
         sprint_facts=facts,
         participant_names=["Alex Rivera"],
     )
-    ownership = next(q for q in plan["questions"] if q["competency"] == "feature_ownership")
-    assert "Implement feature sprint" in ownership["prompt"] or "sprint task" in ownership["prompt"].lower()
+    # With sprint facts, ownership is asked first so short interviews cite report tasks.
+    assert plan["questions"][0]["competency"] == "feature_ownership"
+    ownership = plan["questions"][0]
+    assert "Sprint report task" in ownership["prompt"]
+    assert "Implement feature sprint" in ownership["prompt"]
     assert any("github.com/org/demo/pull" in f for f in ownership["follow_ups"])
     assert plan.get("sprint_context", {}).get("by_participant", {}).get("-1", {}).get("task_count", 0) > 0
+    pattern = next(q for q in plan["questions"] if q["competency"] == "special_feature_pattern")
+    assert "sprint report task" in pattern["prompt"].lower()
+    assert plan["planner_version"].startswith("comp3613-planner-v5")
 
 
 def test_exit_session_requires_three_sprint_reports(client):
