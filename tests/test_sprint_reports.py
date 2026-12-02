@@ -38,18 +38,27 @@ def test_parse_markdown_sprint_tables_extracts_tasks_and_pr_warning():
     assert any("no GitHub PR URL" in w for w in result.warnings)
 
 
-def test_rollup_and_ready_requires_three_ok_reports():
+def test_rollup_and_ready_requires_three_ok_reports_and_verification():
+    from app.examiner.sprint_reports import bundle_parsed
+
     reports = [ready_report(1), ready_report(2)]
-    assert bundle_is_ready(reports) is False
+    assert bundle_parsed(reports) is False
+    assert bundle_is_ready(reports, tasks_verified=True) is False
     reports.append(ready_report(3))
-    assert bundle_is_ready(reports) is True
-    facts = rollup_facts(reports)
+    assert bundle_parsed(reports) is True
+    assert bundle_is_ready(reports) is False
+    assert bundle_is_ready(reports, tasks_verified=True) is True
+    facts = rollup_facts(reports, tasks_verified=True)
     assert "Alex Rivera" in facts["by_member"]
     assert facts["team_outputs"]
+    assert facts["tasks_verified"] is True
 
 
 def test_planner_uses_member_sprint_task_in_ownership_prompt():
-    facts = rollup_facts([ready_report(n, owner="Alex Rivera") for n in (1, 2, 3)])
+    facts = rollup_facts(
+        [ready_report(n, owner="Alex Rivera") for n in (1, 2, 3)],
+        tasks_verified=True,
+    )
     plan = generate_question_plan(
         participant_user_ids=[-1],
         index={"commit_sha": "abc", "files": [{"path": "app/main.py", "language": "python", "line_count": 40}]},
@@ -70,7 +79,28 @@ def test_planner_uses_member_sprint_task_in_ownership_prompt():
     assert plan["planner_version"].startswith("comp3613-planner-v5")
 
 
-def test_exit_session_requires_three_sprint_reports(client):
+def test_planner_does_not_cite_teammate_tasks_for_unmatched_interviewee():
+    reports = [
+        ready_report(1, owner="Alex Rivera"),
+        ready_report(2, owner="Alex Rivera"),
+        ready_report(3, owner="Alex Rivera"),
+    ]
+    facts = rollup_facts(reports, tasks_verified=True)
+    plan = generate_question_plan(
+        participant_user_ids=[-1],
+        index={"commit_sha": "abc", "files": [{"path": "app/main.py", "language": "python", "line_count": 40}]},
+        questions_per_student=3,
+        scenario_slug="library",
+        sprint_facts=facts,
+        participant_names=["Sam Lee"],
+    )
+    ownership = plan["questions"][0]
+    assert ownership["competency"] == "feature_ownership"
+    assert "Sprint report task" not in ownership["prompt"]
+    assert plan["sprint_context"]["by_participant"]["-1"]["matched_member"] is False
+
+
+def test_exit_session_requires_verified_sprint_tasks(client):
     admin = _login(client, "instructor", "instructor-dev")
     student = _login(client, "studenta", "password123")
     team = client.post(
@@ -93,7 +123,7 @@ def test_exit_session_requires_three_sprint_reports(client):
         json={"questions_per_student": 1},
     )
     assert blocked.status_code == 400
-    assert "sprint report" in blocked.json()["detail"].lower()
+    assert "sprint" in blocked.json()["detail"].lower()
 
     # Upload only two → still blocked
     for n in (1, 2):
@@ -120,11 +150,16 @@ def test_exit_session_requires_three_sprint_reports(client):
         files={"file": ("sprint-3.pdf", pdf, "application/pdf")},
     )
     assert up3.status_code == 200, up3.text
-    # Parser may or may not extract tables from minimal PDF text; if not ready, seed DB.
-    if not up3.json().get("ready"):
-        import app.api.app as app_module
+    # Parser may or may not extract tables from minimal PDF text; seed verified bundle.
+    import app.api.app as app_module
 
-        seed_sprint_bundle(app_module.conversation_store.engine, team_id, owners=["Alex Rivera"])
+    if not up3.json().get("ready"):
+        seed_sprint_bundle(
+            app_module.conversation_store.engine,
+            team_id,
+            owners=["Alex Rivera"],
+            tasks_verified=True,
+        )
 
     ok = client.post(
         f"/api/teams/{team_id}/exit-session",
@@ -132,6 +167,79 @@ def test_exit_session_requires_three_sprint_reports(client):
         json={"questions_per_student": 1},
     )
     assert ok.status_code == 201, ok.text
+
+
+def test_students_can_edit_and_verify_sprint_tasks(client):
+    admin = _login(client, "instructor", "instructor-dev")
+    student = _login(client, "studenta", "password123")
+    team = client.post(
+        "/api/admin/teams",
+        headers=admin,
+        json={
+            "name": "Task Review",
+            "scenario_slug": "library",
+            "owner_username": "studenta",
+            "github_url": "fixture://demo",
+            "participant_names": ["Alex Rivera", "Sam Lee"],
+        },
+    )
+    assert team.status_code == 201, team.text
+    team_id = team.json()["id"]
+    import app.api.app as app_module
+
+    seed_sprint_bundle(
+        app_module.conversation_store.engine,
+        team_id,
+        owners=["Alex Rivera"],
+        tasks_verified=False,
+    )
+
+    listed = client.get(f"/api/teams/{team_id}/sprint-reports", headers=student)
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["parsed"] is True
+    assert body["ready"] is False
+    assert body["tasks_verified"] is False
+    assert body["tasks"]
+    assert "Alex Rivera" in (body.get("member_names") or [])
+
+    tasks = []
+    for task in body["tasks"]:
+        row = dict(task)
+        # Reassign every other task to Sam so ownership matching is testable.
+        if int(row.get("task_number") or 0) % 2 == 0:
+            row["owner"] = "Sam Lee"
+        else:
+            row["owner"] = "Alex Rivera"
+        tasks.append(row)
+
+    saved = client.put(
+        f"/api/teams/{team_id}/sprint-reports/tasks",
+        headers=student,
+        json={"tasks": tasks, "verify": True},
+    )
+    assert saved.status_code == 200, saved.text
+    verified = saved.json()
+    assert verified["ready"] is True
+    assert verified["tasks_verified"] is True
+    owners = {t["owner"] for t in verified["tasks"]}
+    assert owners == {"Alex Rivera", "Sam Lee"}
+
+    bad = client.put(
+        f"/api/teams/{team_id}/sprint-reports/tasks",
+        headers=student,
+        json={
+            "tasks": [
+                {
+                    **tasks[0],
+                    "owner": "Not A Member",
+                    "title": "Broken ownership",
+                }
+            ],
+            "verify": True,
+        },
+    )
+    assert bad.status_code == 400
 
 
 def test_group_payload_includes_sprint_reports(client):

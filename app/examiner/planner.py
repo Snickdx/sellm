@@ -50,15 +50,14 @@ def _resolve_member_tasks(
     facts: dict[str, Any] | None,
     display_name: str | None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Return (tasks, matched_member). Falls back to team outputs when name misses."""
+    """Return (tasks, matched_member) for this interviewee only — never other owners."""
     facts = facts or {}
     name = (display_name or "").strip()
     if name:
         matched = member_facts_for(facts, name)
         if matched:
             return list(matched), True
-    team = list(facts.get("team_outputs") or [])
-    return team, False
+    return [], False
 
 
 def _focus_rank(path: str, focus_paths: list[str]) -> int | None:
@@ -199,7 +198,8 @@ def _build_pattern_question(
     paths = list(focus.get("focus_paths") or [])
     sym = _pick_symbol(index, offset, paths) or _pick_app_file(index, offset, paths)
     uncertainty: str | None = None
-    tasks = list(member_tasks or []) or list((sprint_facts or {}).get("team_outputs") or [])
+    # Only cite this interviewee's verified tasks — never a teammate's row.
+    tasks = list(member_tasks or [])
     design = _designish_tasks(tasks)
     impl = _impl_tasks(tasks)
     sprint_cite = _task_label(design[0]) if design else (_task_label(impl[0]) if impl else None)
@@ -274,20 +274,21 @@ def _build_design_to_code_question(
     file_rec = _pick_app_file(index, offset, paths) or _pick_file(index, offset, paths)
     uncertainty: str | None = None
     tasks = list(member_tasks or [])
-    if not tasks:
-        tasks = list((sprint_facts or {}).get("team_outputs") or [])
     design_tasks = _designish_tasks(tasks)
+    # Shared Sprint 1 diagram is team-level context only when this student has no design task.
     team_s1 = [
         t
         for t in (sprint_facts or {}).get("team_outputs") or []
         if t.get("sprint_number") == 1
         and any(k in (t.get("title") or "").lower() for k in ("diagram", "design", "class"))
     ]
-    design_cite = None
     if design_tasks:
         design_cite = _task_label(design_tasks[0])
-    elif team_s1:
+    elif team_s1 and not tasks:
+        # No personal tasks — shared Sprint 1 diagram is acceptable context.
         design_cite = _task_label(team_s1[0])
+    else:
+        design_cite = None
 
     if file_rec:
         path = file_rec["path"]
@@ -366,8 +367,6 @@ def _build_ownership_question(
     sym = _pick_symbol(index, offset + 1, paths) or _pick_app_file(index, offset + 1, paths)
     uncertainty: str | None = None
     pool = list(member_tasks or [])
-    if not pool:
-        pool = list((sprint_facts or {}).get("team_outputs") or [])
     impl = _impl_tasks(pool)
     owned = impl[0] if impl else None
     owned_label = _task_label(owned) if owned else None
@@ -635,9 +634,9 @@ def generate_question_plan(
         member_tasks, matched = _resolve_member_tasks(facts, display_name)
         if has_sprint and display_name and not matched:
             uncertainties.append(
-                f"No sprint-report owner match for {display_name!r}; using team sprint tasks."
+                f"No sprint-report owner match for {display_name!r}; "
+                "ownership prompts will not cite teammate tasks."
             )
-        # Prefer matched member tasks for builders; empty list triggers team fallback inside builders.
         builder_tasks = member_tasks if matched else []
         sprint_context["by_participant"][uid] = {
             "display_name": display_name,

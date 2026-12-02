@@ -78,7 +78,7 @@
       <div class="sprint-reports-head">
         <div>
           <h2>Sprint reports</h2>
-          <p class="hint">Upload PDFs for sprints 1–3 (Planning + Review tables). All three must parse before exit interviews can start. Missing PR links on implementation tasks are warnings only.</p>
+          <p class="hint">Upload PDFs for sprints 1–3, then verify the parsed tasks and owners. Exit interview questions are built only from tasks owned by the student being interviewed.</p>
         </div>
         <p id="groupSprintReady" class="sprint-ready-pill" data-ready="0">Incomplete</p>
       </div>
@@ -105,6 +105,22 @@
         {% endfor %}
       </div>
       <ul class="consent-checklist sprint-warnings" id="groupSprintWarnings" hidden></ul>
+
+      <div id="groupSprintTasksPanel" class="sprint-tasks-panel" hidden>
+        <div class="sprint-tasks-head">
+          <div>
+            <h3>Verify parsed tasks</h3>
+            <p class="hint" id="groupSprintTasksHint">Fix owners and titles so they match your group. Confirm before starting exit interviews.</p>
+          </div>
+          <p id="groupSprintVerified" class="sprint-slot-badge" data-state="missing">Unverified</p>
+        </div>
+        <div id="groupSprintTasks" class="sprint-tasks-list"></div>
+        <div class="sprint-tasks-actions">
+          <button type="button" class="ghost" id="groupSprintTaskAdd">Add task</button>
+          <button type="button" class="ghost" id="groupSprintTasksSave" disabled>Save edits</button>
+          <button type="button" class="form-row-action" id="groupSprintTasksVerify" disabled>Confirm for interviews</button>
+        </div>
+      </div>
     </section>
 
     <section class="surface group-card" id="groupMembersPanel">
@@ -142,7 +158,7 @@
 </div>
 {% endblock %}
 {% block page_scripts %}
-<script src="/static/components/group.js?v=6"></script>
+<script src="/static/components/group.js?v=8"></script>
 <script>
   if (window.SellmGroup) SellmGroup.mount({ serverRendered: true });
 </script>

@@ -1117,6 +1117,104 @@
 .sprint-warnings:not([hidden]):empty {
   display: none;
 }
+.sprint-tasks-panel {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.sprint-tasks-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.sprint-tasks-head h3 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+}
+.sprint-tasks-head .hint {
+  margin: 0;
+  max-width: 40rem;
+}
+.sprint-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sprint-task-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.sprint-task-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sprint-task-meta {
+  font-size: 12px;
+  font-weight: 700;
+  color: #64748b;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.sprint-task-grid {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.9fr) minmax(160px, 1.4fr) minmax(100px, 0.7fr);
+  gap: 8px;
+}
+.sprint-task-grid label,
+.sprint-task-extra label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+.sprint-task-grid input,
+.sprint-task-grid select,
+.sprint-task-extra input {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.4rem 0.55rem;
+  font: inherit;
+  font-size: 13px;
+  background: #fff;
+  color: var(--ink);
+}
+.sprint-task-extra {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.sprint-task-impl {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.sprint-task-impl input {
+  width: 16px;
+  height: 16px;
+}
+.sprint-tasks-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sprint-tasks-actions .form-row-action {
+  margin-left: auto;
+}
 @media (max-width: 720px) {
   .group-form .form-row-2,
   .group-form .form-row-repo {
@@ -1127,6 +1225,14 @@
   }
   .sprint-reports-head {
     flex-direction: column;
+  }
+  .sprint-task-grid,
+  .sprint-task-extra {
+    grid-template-columns: 1fr;
+  }
+  .sprint-tasks-actions .form-row-action {
+    margin-left: 0;
+    width: 100%;
   }
   .sprint-upload-btn {
     margin-left: 0;

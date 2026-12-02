@@ -5,12 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session, select
 
 from app.examiner.sprint_reports import (
     bundle_is_ready,
+    bundle_parsed,
     parse_sprint_report_pdf,
     rollup_facts,
 )
@@ -48,7 +50,13 @@ def ensure_bundle(db: Session, team_id: str) -> SprintReportBundle:
         team_id=team_id,
         status=SprintReportStatus.incomplete.value,
         reports_json=[],
-        facts_json={"team_outputs": [], "by_member": {}, "pr_warnings": []},
+        facts_json={
+            "team_outputs": [],
+            "by_member": {},
+            "pr_warnings": [],
+            "tasks_verified": False,
+            "tasks_verified_at": None,
+        },
     )
     db.add(row)
     db.flush()
@@ -62,13 +70,104 @@ def storage_dir_for(team_id: str) -> Path:
     return path
 
 
-def _refresh_bundle_status(row: SprintReportBundle) -> None:
+def _ensure_task_ids(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for raw in tasks or []:
+        row = dict(raw or {})
+        if not str(row.get("id") or "").strip():
+            row["id"] = str(uuid4())
+        out.append(row)
+    return out
+
+
+def _normalize_task(raw: dict[str, Any], *, sprint_number: int) -> dict[str, Any]:
+    section = str(raw.get("section") or "review").strip().lower()
+    if section not in {"planning", "review"}:
+        section = "review"
+    owner = str(raw.get("owner") or "").strip()
+    title = str(raw.get("title") or "").strip()
+    task_number = raw.get("task_number")
+    if task_number is not None and str(task_number).strip() != "":
+        try:
+            task_number = int(task_number)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid task_number for sprint {sprint_number}") from exc
+    else:
+        task_number = None
+    pr_urls = []
+    seen: set[str] = set()
+    for url in raw.get("pr_urls") or []:
+        u = str(url or "").strip().rstrip("/")
+        if not u:
+            continue
+        key = u.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        pr_urls.append(u)
+    link = str(raw.get("link") or "").strip() or None
+    status = str(raw.get("status") or "").strip() or None
+    comments = str(raw.get("comments") or "").strip() or None
+    return {
+        "id": str(raw.get("id") or "").strip() or str(uuid4()),
+        "section": section,
+        "owner": owner,
+        "task_number": task_number,
+        "title": title,
+        "link": link,
+        "status": status,
+        "comments": comments,
+        "pr_urls": pr_urls,
+        "is_implementation": bool(raw.get("is_implementation")),
+    }
+
+
+def _match_enrolled(owner: str, enrolled: list[str]) -> str | None:
+    raw = (owner or "").strip()
+    if not raw or not enrolled:
+        return None
+    lower = {n.strip().lower(): n.strip() for n in enrolled if (n or "").strip()}
+    hit = lower.get(raw.lower())
+    if hit:
+        return hit
+    for key, canon in lower.items():
+        if raw.lower() in key or key in raw.lower():
+            return canon
+    return None
+
+
+def _refresh_bundle_status(
+    row: SprintReportBundle,
+    *,
+    mark_verified: bool = False,
+    clear_verified: bool = False,
+) -> None:
     reports = list(row.reports_json or [])
-    row.facts_json = rollup_facts(reports)
-    if bundle_is_ready(reports):
+    for report in reports:
+        report["tasks"] = _ensure_task_ids(list(report.get("tasks") or []))
+    prev = row.facts_json or {}
+    verified = bool(prev.get("tasks_verified"))
+    verified_at = prev.get("tasks_verified_at")
+    if clear_verified:
+        verified = False
+        verified_at = None
+    if mark_verified:
+        verified = True
+        verified_at = _utc_now().isoformat()
+    facts = rollup_facts(
+        reports,
+        tasks_verified=verified,
+        tasks_verified_at=verified_at if verified else None,
+    )
+    row.reports_json = reports
+    row.facts_json = facts
+    parsed = bundle_parsed(reports)
+    if bundle_is_ready(reports, tasks_verified=verified):
         row.status = SprintReportStatus.ready.value
+    elif parsed:
+        # Three PDFs parsed; waiting on student task verification.
+        row.status = SprintReportStatus.incomplete.value
     elif any(r.get("parse_status") == "error" for r in reports):
-        # Still incomplete until all three ok; mark error only if we have failed attempts and none ready path
         row.status = SprintReportStatus.incomplete.value
     else:
         row.status = SprintReportStatus.incomplete.value
@@ -77,15 +176,45 @@ def _refresh_bundle_status(row: SprintReportBundle) -> None:
     flag_modified(row, "facts_json")
 
 
-def bundle_summary(row: SprintReportBundle | None) -> dict[str, Any]:
+def _flat_tasks(row: SprintReportBundle) -> list[dict[str, Any]]:
+    tasks: list[dict[str, Any]] = []
+    for report in row.reports_json or []:
+        sprint = report.get("sprint_number")
+        for task in report.get("tasks") or []:
+            entry = dict(task)
+            entry["sprint_number"] = sprint
+            tasks.append(entry)
+    tasks.sort(
+        key=lambda t: (
+            int(t.get("sprint_number") or 0),
+            0 if t.get("section") == "planning" else 1,
+            int(t.get("task_number") or 10_000),
+            str(t.get("title") or ""),
+        )
+    )
+    return tasks
+
+
+def bundle_summary(
+    row: SprintReportBundle | None,
+    *,
+    member_names: list[str] | None = None,
+) -> dict[str, Any]:
     if row is None:
         return {
             "status": SprintReportStatus.incomplete.value,
             "ready": False,
+            "parsed": False,
+            "tasks_verified": False,
+            "tasks_verified_at": None,
             "reports": [],
+            "tasks": [],
+            "member_names": list(member_names or []),
             "pr_warnings": [],
             "facts": None,
         }
+    facts = row.facts_json or {}
+    verified = bool(facts.get("tasks_verified"))
     reports = []
     for r in row.reports_json or []:
         reports.append(
@@ -97,17 +226,23 @@ def bundle_summary(row: SprintReportBundle | None) -> dict[str, Any]:
                 "error": r.get("error"),
                 "warnings": list(r.get("warnings") or []),
                 "task_count": len(r.get("tasks") or []),
+                "tasks": list(r.get("tasks") or []),
             }
         )
-    facts = row.facts_json or {}
     return {
         "status": row.status,
-        "ready": row.status == SprintReportStatus.ready.value,
+        "ready": row.status == SprintReportStatus.ready.value and verified,
+        "parsed": bundle_parsed(list(row.reports_json or [])),
+        "tasks_verified": verified,
+        "tasks_verified_at": facts.get("tasks_verified_at"),
         "reports": sorted(reports, key=lambda x: x.get("sprint_number") or 0),
+        "tasks": _flat_tasks(row),
+        "member_names": list(member_names or sorted((facts.get("by_member") or {}).keys())),
         "pr_warnings": list(facts.get("pr_warnings") or []),
         "facts": {
             "team_output_count": len(facts.get("team_outputs") or []),
             "members": sorted((facts.get("by_member") or {}).keys()),
+            "tasks_verified": verified,
         },
     }
 
@@ -150,7 +285,7 @@ def save_sprint_pdf(
         "parse_status": parsed.parse_status,
         "error": parsed.error,
         "warnings": list(parsed.warnings),
-        "tasks": parsed.to_dict()["tasks"],
+        "tasks": _ensure_task_ids(parsed.to_dict()["tasks"]),
     }
 
     row = ensure_bundle(db, team.id)
@@ -158,7 +293,85 @@ def save_sprint_pdf(
     reports.append(report_row)
     reports.sort(key=lambda r: int(r.get("sprint_number") or 0))
     row.reports_json = reports
-    _refresh_bundle_status(row)
+    # Re-upload invalidates prior verification — students must re-check owners.
+    _refresh_bundle_status(row, clear_verified=True)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def update_bundle_tasks(
+    db: Session,
+    *,
+    team: Team,
+    tasks: list[dict[str, Any]],
+    verify: bool = False,
+) -> SprintReportBundle:
+    """Replace editable sprint tasks and optionally mark them verified."""
+    row = get_bundle(db, team.id)
+    if row is None or not (row.reports_json or []):
+        raise ValueError("Upload sprint report PDFs before editing tasks")
+    if not bundle_parsed(list(row.reports_json or [])):
+        raise ValueError("All 3 sprint reports must parse successfully before verifying tasks")
+
+    enrolled = enrolled_names_for_team(db, team)
+    by_sprint: dict[int, list[dict[str, Any]]] = {1: [], 2: [], 3: []}
+    for raw in tasks or []:
+        try:
+            sprint_n = int(raw.get("sprint_number"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Each task needs sprint_number 1, 2, or 3") from exc
+        if sprint_n not in by_sprint:
+            raise ValueError("Each task needs sprint_number 1, 2, or 3")
+        task = _normalize_task(raw, sprint_number=sprint_n)
+        if not task["owner"] or not task["title"]:
+            raise ValueError(f"Sprint {sprint_n} tasks need both owner and title")
+        if verify:
+            matched = _match_enrolled(task["owner"], enrolled)
+            if not matched:
+                raise ValueError(
+                    f"Owner {task['owner']!r} is not a group member — "
+                    "pick a classmate name so exit questions match the interviewee"
+                )
+            task["owner"] = matched
+        by_sprint[sprint_n].append(task)
+
+    reports = list(row.reports_json or [])
+    present = {int(r.get("sprint_number") or 0) for r in reports}
+    for sprint_n in (1, 2, 3):
+        if sprint_n not in present:
+            continue
+        if verify and not by_sprint[sprint_n]:
+            raise ValueError(f"Sprint {sprint_n} needs at least one task before verification")
+
+    for report in reports:
+        sprint_n = int(report.get("sprint_number") or 0)
+        if sprint_n in by_sprint:
+            report["tasks"] = by_sprint[sprint_n]
+            # Clear owner-mismatch warnings; students corrected owners in the editor.
+            report["warnings"] = [
+                w
+                for w in (report.get("warnings") or [])
+                if "not in enrolled" not in str(w)
+            ]
+            # Recompute missing-PR warnings for implementation tasks.
+            pr_warns = []
+            for task in report["tasks"]:
+                if task.get("is_implementation") and not (task.get("pr_urls") or []):
+                    pr_warns.append(
+                        f"Implementation task #{task.get('task_number') or '?'} "
+                        f"{task.get('title')!r} ({task.get('owner')}) has no GitHub PR URL"
+                    )
+            # Keep non-PR parse warnings, replace PR ones.
+            kept = [
+                w
+                for w in (report.get("warnings") or [])
+                if "no GitHub PR URL" not in str(w)
+            ]
+            report["warnings"] = kept + pr_warns
+
+    row.reports_json = reports
+    _refresh_bundle_status(row, mark_verified=verify, clear_verified=not verify)
     db.add(row)
     db.flush()
     return row
@@ -192,41 +405,43 @@ def _sample_report(
         "parse_status": "ok",
         "error": None,
         "warnings": warnings,
-        "tasks": [
-            {
-                "section": "planning",
-                "owner": owner,
-                "task_number": sprint_number,
-                "title": f"Plan {title}",
-                "link": "https://trello.com/c/sample",
-                "status": None,
-                "comments": None,
-                "pr_urls": [],
-                "is_implementation": False,
-            },
-            {
-                "section": "review",
-                "owner": owner,
-                "task_number": sprint_number,
-                "title": title,
-                "link": pr,
-                "status": "Completed",
-                "comments": "sample fixture",
-                "pr_urls": [pr] if pr else [],
-                "is_implementation": True,
-            },
-            {
-                "section": "review",
-                "owner": owner,
-                "task_number": 10 + sprint_number,
-                "title": diagram,
-                "link": None,
-                "status": "Completed",
-                "comments": "sample fixture",
-                "pr_urls": [],
-                "is_implementation": False,
-            },
-        ],
+        "tasks": _ensure_task_ids(
+            [
+                {
+                    "section": "planning",
+                    "owner": owner,
+                    "task_number": sprint_number,
+                    "title": f"Plan {title}",
+                    "link": "https://trello.com/c/sample",
+                    "status": None,
+                    "comments": None,
+                    "pr_urls": [],
+                    "is_implementation": False,
+                },
+                {
+                    "section": "review",
+                    "owner": owner,
+                    "task_number": sprint_number,
+                    "title": title,
+                    "link": pr,
+                    "status": "Completed",
+                    "comments": "sample fixture",
+                    "pr_urls": [pr] if pr else [],
+                    "is_implementation": True,
+                },
+                {
+                    "section": "review",
+                    "owner": owner,
+                    "task_number": 10 + sprint_number,
+                    "title": diagram,
+                    "link": None,
+                    "status": "Completed",
+                    "comments": "sample fixture",
+                    "pr_urls": [],
+                    "is_implementation": False,
+                },
+            ]
+        ),
     }
 
 
@@ -246,6 +461,7 @@ def seed_sample_ready_bundle(
     if (
         row is not None
         and row.status == SprintReportStatus.ready.value
+        and bool((row.facts_json or {}).get("tasks_verified"))
         and not force
         and len(row.reports_json or []) >= 3
     ):
@@ -261,7 +477,11 @@ def seed_sample_ready_bundle(
         _sample_report(n, owner=names[(n - 1) % len(names)], with_pr=with_pr)
         for n in (1, 2, 3)
     ]
-    facts = rollup_facts(reports)
+    facts = rollup_facts(
+        reports,
+        tasks_verified=True,
+        tasks_verified_at=_utc_now().isoformat(),
+    )
     if with_pr:
         facts["pr_warnings"] = []
     if row is None:

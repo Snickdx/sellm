@@ -318,7 +318,10 @@ def _team_detail(db: Session, team: Team) -> TeamDetailOut:
         base.roster_member_ids = [m.id for m in roster_members if m.id]
     if not base.participant_names and roster_members:
         base.participant_names = [m.display_name for m in roster_members]
-    sprint = bundle_summary(get_bundle(db, team.id))
+    member_names = list(base.participant_names or []) or [
+        m.display_name for m in roster_members if m.display_name
+    ]
+    sprint = bundle_summary(get_bundle(db, team.id), member_names=member_names)
     return TeamDetailOut(
         **base.model_dump(),
         members=members,
@@ -742,8 +745,50 @@ def get_team_sprint_reports(
     user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    from app.services.sprint_report_store import enrolled_names_for_team
+
     team = ensure_team_access(db, team_id, user)
-    return bundle_summary(get_bundle(db, team.id))
+    return bundle_summary(
+        get_bundle(db, team.id),
+        member_names=enrolled_names_for_team(db, team),
+    )
+
+
+class SprintTasksUpdate(BaseModel):
+    tasks: list[dict] = Field(default_factory=list)
+    verify: bool = False
+
+
+@router.put("/teams/{team_id}/sprint-reports/tasks")
+def update_team_sprint_tasks(
+    team_id: str,
+    body: SprintTasksUpdate,
+    user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.sprint_report_store import enrolled_names_for_team, update_bundle_tasks
+
+    team = ensure_team_access(db, team_id, user)
+    try:
+        row = update_bundle_tasks(
+            db,
+            team=team,
+            tasks=list(body.tasks or []),
+            verify=bool(body.verify),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.add(
+        AuditEvent(
+            actor_id=user.id,
+            action="group.sprint_report.tasks_update",
+            target_id=str(team.id),
+            metadata_json=f'{{"verify":{str(bool(body.verify)).lower()},"count":{len(body.tasks or [])}}}',
+        )
+    )
+    db.commit()
+    db.refresh(row)
+    return bundle_summary(row, member_names=enrolled_names_for_team(db, team))
 
 
 @router.post("/teams/{team_id}/sprint-reports/{sprint_number}")
@@ -754,6 +799,8 @@ async def upload_team_sprint_report(
     db: Session = Depends(get_db),
     file: UploadFile = File(...),
 ) -> dict:
+    from app.services.sprint_report_store import enrolled_names_for_team
+
     team = ensure_team_access(db, team_id, user)
     if sprint_number not in (1, 2, 3):
         raise HTTPException(status_code=400, detail="sprint_number must be 1, 2, or 3")
@@ -779,7 +826,7 @@ async def upload_team_sprint_report(
     )
     db.commit()
     db.refresh(row)
-    return bundle_summary(row)
+    return bundle_summary(row, member_names=enrolled_names_for_team(db, team))
 
 
 @router.get("/teams/{team_id}/sprint-reports/{sprint_number}/file")

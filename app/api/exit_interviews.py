@@ -255,12 +255,19 @@ def create_exit_session(
     slot_ids = [_slot_user_id(i) for i in range(len(names))]
 
     sprint_bundle = get_bundle(db, team.id)
-    if sprint_bundle is None or sprint_bundle.status != SprintReportStatus.ready.value:
+    sprint_facts = (sprint_bundle.facts_json if sprint_bundle else None) or {}
+    if (
+        sprint_bundle is None
+        or sprint_bundle.status != SprintReportStatus.ready.value
+        or not sprint_facts.get("tasks_verified")
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Upload and parse all 3 sprint report PDFs on the Group page before starting",
+            detail=(
+                "Upload all 3 sprint report PDFs and verify/edit the parsed tasks "
+                "on the Group page before starting"
+            ),
         )
-    sprint_facts = sprint_bundle.facts_json or {}
 
     plan = generate_question_plan(
         participant_user_ids=slot_ids,

@@ -439,7 +439,7 @@ def _my_group_out(
     from app.services.sprint_report_store import bundle_summary, get_bundle
 
     sprint_row = get_bundle(db, team.id)
-    sprint = bundle_summary(sprint_row)
+    sprint = bundle_summary(sprint_row, member_names=names)
     return MyGroupOut(
         team_id=team.id,
         group_name=team.name,

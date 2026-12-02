@@ -134,6 +134,12 @@
         body,
       });
     },
+    updateSprintTasks(teamId, tasks, verify = false) {
+      return request(`/api/teams/${teamId}/sprint-reports/tasks`, {
+        method: "PUT",
+        body: JSON.stringify({ tasks, verify: Boolean(verify) }),
+      });
+    },
     resetGroupPassword() {
       return request("/api/me/group/reset-password", { method: "POST" });
     },

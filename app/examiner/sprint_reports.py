@@ -49,6 +49,7 @@ class SprintTask:
     comments: str | None = None
     pr_urls: list[str] = field(default_factory=list)
     is_implementation: bool = False
+    id: str | None = None
 
 
 @dataclass
@@ -65,21 +66,23 @@ class SprintParseResult:
             "parse_status": self.parse_status,
             "error": self.error,
             "warnings": list(self.warnings),
-            "tasks": [
-                {
-                    "section": t.section,
-                    "owner": t.owner,
-                    "task_number": t.task_number,
-                    "title": t.title,
-                    "link": t.link,
-                    "status": t.status,
-                    "comments": t.comments,
-                    "pr_urls": list(t.pr_urls),
-                    "is_implementation": t.is_implementation,
-                }
-                for t in self.tasks
-            ],
+            "tasks": [task_to_dict(t) for t in self.tasks],
         }
+
+
+def task_to_dict(t: SprintTask) -> dict[str, Any]:
+    return {
+        "id": t.id,
+        "section": t.section,
+        "owner": t.owner,
+        "task_number": t.task_number,
+        "title": t.title,
+        "link": t.link,
+        "status": t.status,
+        "comments": t.comments,
+        "pr_urls": list(t.pr_urls),
+        "is_implementation": t.is_implementation,
+    }
 
 
 def _norm_header(cell: Any) -> str:
@@ -409,7 +412,12 @@ def parse_sprint_report_pdf(
     )
 
 
-def rollup_facts(reports: list[dict[str, Any]]) -> dict[str, Any]:
+def rollup_facts(
+    reports: list[dict[str, Any]],
+    *,
+    tasks_verified: bool = False,
+    tasks_verified_at: str | None = None,
+) -> dict[str, Any]:
     """Merge per-sprint report dicts into planner-facing facts_json."""
     team_outputs: list[dict[str, Any]] = []
     by_member: dict[str, list[dict[str, Any]]] = {}
@@ -424,6 +432,7 @@ def rollup_facts(reports: list[dict[str, Any]]) -> dict[str, Any]:
                 pr_warnings.append(f"Sprint {sprint}: {w}")
         for task in report.get("tasks") or []:
             entry = {
+                "id": task.get("id"),
                 "sprint_number": sprint,
                 "section": task.get("section"),
                 "owner": task.get("owner"),
@@ -444,16 +453,24 @@ def rollup_facts(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "team_outputs": team_outputs,
         "by_member": by_member,
         "pr_warnings": pr_warnings,
+        "tasks_verified": bool(tasks_verified),
+        "tasks_verified_at": tasks_verified_at,
     }
 
 
-def bundle_is_ready(reports: list[dict[str, Any]]) -> bool:
+def bundle_parsed(reports: list[dict[str, Any]]) -> bool:
+    """True when sprints 1–3 each have a successful parse."""
     ok = {
         int(r["sprint_number"])
         for r in reports
         if r.get("sprint_number") in (1, 2, 3) and r.get("parse_status") == "ok"
     }
     return ok == {1, 2, 3}
+
+
+def bundle_is_ready(reports: list[dict[str, Any]], *, tasks_verified: bool = False) -> bool:
+    """Ready for exit interviews: three parsed reports + student-verified tasks."""
+    return bundle_parsed(reports) and bool(tasks_verified)
 
 
 def member_facts_for(facts: dict[str, Any] | None, display_name: str) -> list[dict[str, Any]]:

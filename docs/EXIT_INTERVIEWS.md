@@ -15,8 +15,8 @@ Exit interviews run at `/exit` and `/teams/{id}/exit` as server-rendered Jinja p
 1. Sign in at `/` (claim + login landing) with the group username.
 2. Sidebar: **Req Interviews** (`/req`) or **Exit interviews** (`/exit`).
 3. On **Group**: save **scenario + repository** (`fixture://demo` or a real GitHub URL). Wait until index status is `ready`.
-4. On **Group → Sprint reports**: upload PDFs for **sprints 1–3** (Planning + Review tables). All three must parse before Start is enabled. Missing GitHub PR links on implementation tasks show as warnings only.
-5. On Exit interviews: **+ Start interview**, enter the interviewee name, accept consent, then answer by text or browser speech recognition (MediaRecorder upload). Questions for design/ownership cite that member’s sprint tasks/PRs when present.
+4. On **Group → Sprint reports**: upload PDFs for **sprints 1–3** (Planning + Review tables). Review the parsed task list, fix owners/titles/PRs, then **Confirm for interviews**. Start stays disabled until tasks are verified. Missing GitHub PR links on implementation tasks are warnings only.
+5. On Exit interviews: **+ Start interview**, enter the interviewee name (must match a verified task owner), accept consent, then answer by text or browser speech recognition (MediaRecorder upload). Design/ownership questions cite **that interviewee’s** sprint tasks/PRs only — never a teammate’s.
 6. End / auto-finish on closing → provisional report + recording playback when available.
 
 ## Environment

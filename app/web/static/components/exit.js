@@ -1350,7 +1350,7 @@
       } else if (!repoReady()) {
         sub.textContent = `${state.team.name} · repo not ready`;
       } else if (!sprintReportsReady()) {
-        sub.textContent = `${state.team.name} · upload sprint reports in Group`;
+        sub.textContent = `${state.team.name} · verify sprint tasks in Group`;
       } else {
         sub.textContent = state.team.name;
       }

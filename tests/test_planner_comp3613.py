@@ -41,7 +41,7 @@ def test_plan_order_and_special_feature_in_prompts():
         questions_per_student=3,
         scenario_slug="job-board",
     )
-    assert plan["planner_version"] == "comp3613-planner-v3"
+    assert plan["planner_version"].startswith("comp3613-planner-v5")
     assert plan["has_judge_knowledge"] is True
     assert plan["special_feature"] == "Application lifecycle / transitions"
     comps = [q["competency"] for q in plan["questions"]]

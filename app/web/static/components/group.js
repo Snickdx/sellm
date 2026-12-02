@@ -20,9 +20,12 @@
     passwordOnce: null,
     claimCreds: null,
     fallbackUsername: "",
+    draftTasks: [],
+    tasksDirty: false,
   };
   let bound = false;
   let searchTimer = null;
+  let taskIdSeq = 0;
 
   function $(id) {
     return document.getElementById(id);
@@ -49,6 +52,76 @@
     return Boolean(state.group?.sprint_reports_ready || state.group?.sprint_reports?.ready);
   }
 
+  function sprintParsed() {
+    const sprint = state.group?.sprint_reports;
+    return Boolean(sprint?.parsed || sprintReady());
+  }
+
+  function sprintTasksVerified() {
+    const sprint = state.group?.sprint_reports;
+    return Boolean(sprint?.tasks_verified || sprintReady());
+  }
+
+  function memberNames() {
+    const sprint = state.group?.sprint_reports;
+    const fromSprint = (sprint?.member_names || []).filter(Boolean);
+    if (fromSprint.length) return fromSprint;
+    const fromMembers = (state.group?.members || [])
+      .map((m) => m.display_name)
+      .filter(Boolean);
+    if (fromMembers.length) return fromMembers;
+    return (state.group?.participant_names || []).filter(Boolean);
+  }
+
+  function newDraftTaskId() {
+    taskIdSeq += 1;
+    return `draft-${Date.now()}-${taskIdSeq}`;
+  }
+
+  function tasksFromSprint(sprint) {
+    const tasks = Array.isArray(sprint?.tasks) ? sprint.tasks : [];
+    if (tasks.length) {
+      return tasks.map((t) => ({
+        id: t.id || newDraftTaskId(),
+        sprint_number: Number(t.sprint_number) || 1,
+        section: t.section === "planning" ? "planning" : "review",
+        owner: t.owner || "",
+        task_number: t.task_number == null || t.task_number === "" ? "" : t.task_number,
+        title: t.title || "",
+        link: t.link || "",
+        status: t.status || "",
+        comments: t.comments || "",
+        pr_urls: Array.isArray(t.pr_urls) ? t.pr_urls.filter(Boolean) : [],
+        is_implementation: Boolean(t.is_implementation),
+      }));
+    }
+    const out = [];
+    (sprint?.reports || []).forEach((report) => {
+      (report?.tasks || []).forEach((t) => {
+        out.push({
+          id: t.id || newDraftTaskId(),
+          sprint_number: Number(report.sprint_number) || 1,
+          section: t.section === "planning" ? "planning" : "review",
+          owner: t.owner || "",
+          task_number: t.task_number == null || t.task_number === "" ? "" : t.task_number,
+          title: t.title || "",
+          link: t.link || "",
+          status: t.status || "",
+          comments: t.comments || "",
+          pr_urls: Array.isArray(t.pr_urls) ? t.pr_urls.filter(Boolean) : [],
+          is_implementation: Boolean(t.is_implementation),
+        });
+      });
+    });
+    return out;
+  }
+
+  function syncDraftTasksFromGroup({ force = false } = {}) {
+    if (!force && state.tasksDirty) return;
+    state.draftTasks = tasksFromSprint(state.group?.sprint_reports);
+    state.tasksDirty = false;
+  }
+
   function syncFromGroup(group) {
     state.group = group;
     state.groupName = group?.group_name || "";
@@ -60,15 +133,20 @@
     }));
     const repo = group?.repository;
     if (repo?.github_url) state.githubUrl = repo.github_url;
+    syncDraftTasksFromGroup({ force: !state.tasksDirty });
   }
 
   function renderSprintReports() {
     const readyEl = $("groupSprintReady");
     const sprint = state.group?.sprint_reports;
     const ready = sprintReady();
+    const parsed = sprintParsed();
+    const verified = sprintTasksVerified();
     if (readyEl) {
       readyEl.dataset.ready = ready ? "1" : "0";
-      readyEl.textContent = ready ? "Ready — 3 parsed" : "Incomplete — need 3 PDFs";
+      if (ready) readyEl.textContent = "Ready — tasks verified";
+      else if (parsed) readyEl.textContent = "Parsed — verify tasks";
+      else readyEl.textContent = "Incomplete — need 3 PDFs";
     }
     const byN = {};
     (sprint?.reports || []).forEach((r) => {
@@ -118,6 +196,181 @@
       warn.hidden = warnings.length === 0;
       warn.innerHTML = warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("");
     }
+    renderSprintTasks();
+  }
+
+  function ownerOptionsHtml(selected) {
+    const names = memberNames();
+    const opts = ['<option value="">Select owner</option>'];
+    const seen = new Set();
+    names.forEach((name) => {
+      seen.add(name.toLowerCase());
+      const sel = name === selected ? " selected" : "";
+      opts.push(`<option value="${escapeHtml(name)}"${sel}>${escapeHtml(name)}</option>`);
+    });
+    if (selected && !seen.has(String(selected).toLowerCase())) {
+      opts.push(
+        `<option value="${escapeHtml(selected)}" selected>${escapeHtml(selected)} (fix)</option>`,
+      );
+    }
+    return opts.join("");
+  }
+
+  function renderSprintTasks() {
+    const panel = $("groupSprintTasksPanel");
+    const list = $("groupSprintTasks");
+    const verifiedBadge = $("groupSprintVerified");
+    const hint = $("groupSprintTasksHint");
+    const saveBtn = $("groupSprintTasksSave");
+    const verifyBtn = $("groupSprintTasksVerify");
+    const addBtn = $("groupSprintTaskAdd");
+    if (!panel || !list) return;
+
+    const show = sprintParsed() || state.draftTasks.length > 0;
+    panel.hidden = !show;
+    if (!show) return;
+
+    const verified = sprintTasksVerified() && !state.tasksDirty;
+    if (verifiedBadge) {
+      verifiedBadge.dataset.state = verified ? "ok" : "missing";
+      verifiedBadge.textContent = verified ? "Verified" : state.tasksDirty ? "Unsaved" : "Unverified";
+    }
+    if (hint) {
+      hint.textContent = verified
+        ? "Tasks confirmed. Exit questions will cite each interviewee’s owned tasks only."
+        : "Assign every task to the correct group member. Confirm when the list looks right.";
+    }
+
+    list.innerHTML = "";
+    if (!state.draftTasks.length) {
+      list.innerHTML = '<p class="hint">No tasks parsed yet. Re-upload a sprint PDF or add a task.</p>';
+    } else {
+      state.draftTasks.forEach((task, index) => {
+        const card = document.createElement("div");
+        card.className = "sprint-task-card";
+        card.dataset.index = String(index);
+        card.innerHTML = `
+          <div class="sprint-task-card-top">
+            <span class="sprint-task-meta">Sprint ${escapeHtml(task.sprint_number)} · ${escapeHtml(
+              task.section,
+            )}</span>
+            <button type="button" class="ghost danger sprint-task-remove" data-index="${index}">Remove</button>
+          </div>
+          <div class="sprint-task-grid">
+            <label>Owner
+              <select data-field="owner" data-index="${index}">${ownerOptionsHtml(task.owner)}</select>
+            </label>
+            <label>Title
+              <input data-field="title" data-index="${index}" value="${escapeHtml(task.title)}" placeholder="Task title" />
+            </label>
+            <label>Section
+              <select data-field="section" data-index="${index}">
+                <option value="planning"${task.section === "planning" ? " selected" : ""}>Planning</option>
+                <option value="review"${task.section !== "planning" ? " selected" : ""}>Review</option>
+              </select>
+            </label>
+          </div>
+          <div class="sprint-task-grid">
+            <label>Sprint
+              <select data-field="sprint_number" data-index="${index}">
+                <option value="1"${Number(task.sprint_number) === 1 ? " selected" : ""}>1</option>
+                <option value="2"${Number(task.sprint_number) === 2 ? " selected" : ""}>2</option>
+                <option value="3"${Number(task.sprint_number) === 3 ? " selected" : ""}>3</option>
+              </select>
+            </label>
+            <label>Task #
+              <input data-field="task_number" data-index="${index}" value="${escapeHtml(
+                task.task_number,
+              )}" inputmode="numeric" placeholder="optional" />
+            </label>
+            <label class="sprint-task-impl"><input type="checkbox" data-field="is_implementation" data-index="${index}"${
+              task.is_implementation ? " checked" : ""
+            } /> Implementation</label>
+          </div>
+          <div class="sprint-task-extra">
+            <label>PR URL(s)
+              <input data-field="pr_urls" data-index="${index}" value="${escapeHtml(
+                (task.pr_urls || []).join(", "),
+              )}" placeholder="https://github.com/org/repo/pull/12" />
+            </label>
+          </div>`;
+        list.appendChild(card);
+      });
+    }
+
+    const disabled = state.busy || !state.group?.team_id || !sprintParsed();
+    if (saveBtn) {
+      saveBtn.disabled = disabled || !state.tasksDirty || !state.draftTasks.length;
+      saveBtn.textContent = state.busy ? "Saving…" : "Save edits";
+    }
+    if (verifyBtn) {
+      verifyBtn.disabled = disabled || !state.draftTasks.length;
+      verifyBtn.textContent = state.busy ? "Working…" : "Confirm for interviews";
+    }
+    if (addBtn) addBtn.disabled = disabled;
+  }
+
+  function normalizePrUrls(value) {
+    if (Array.isArray(value)) {
+      return value.map((u) => String(u || "").trim()).filter(Boolean);
+    }
+    return String(value || "")
+      .split(/[\s,]+/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+  }
+
+  function payloadTasksFromDraft() {
+    return state.draftTasks.map((t) => ({
+      id: String(t.id || "").startsWith("draft-") ? null : t.id || null,
+      sprint_number: Number(t.sprint_number) || 1,
+      section: t.section === "planning" ? "planning" : "review",
+      owner: String(t.owner || "").trim(),
+      task_number:
+        t.task_number === "" || t.task_number == null ? null : Number(t.task_number),
+      title: String(t.title || "").trim(),
+      link: String(t.link || "").trim() || null,
+      status: String(t.status || "").trim() || null,
+      comments: String(t.comments || "").trim() || null,
+      pr_urls: normalizePrUrls(t.pr_urls),
+      is_implementation: Boolean(t.is_implementation),
+    }));
+  }
+
+  async function saveSprintTasks({ verify }) {
+    const teamId = state.group?.team_id;
+    if (!teamId) {
+      state.error = "No group yet.";
+      render();
+      return;
+    }
+    const tasks = payloadTasksFromDraft();
+    if (!tasks.length) {
+      state.error = "Add at least one task before saving.";
+      render();
+      return;
+    }
+    setBusy(true);
+    state.error = null;
+    state.hint = "";
+    render();
+    try {
+      const summary = await global.SellmApi.updateSprintTasks(teamId, tasks, verify);
+      if (state.group) {
+        state.group.sprint_reports = summary;
+        state.group.sprint_reports_ready = Boolean(summary?.ready);
+      }
+      state.tasksDirty = false;
+      syncDraftTasksFromGroup({ force: true });
+      state.hint = verify
+        ? "Sprint tasks confirmed for exit interviews."
+        : "Sprint task edits saved.";
+    } catch (err) {
+      state.error = err instanceof Error ? err.message : "Could not save sprint tasks";
+    } finally {
+      setBusy(false);
+      render();
+    }
   }
 
   async function onUploadSprint(sprintNumber) {
@@ -144,9 +397,13 @@
         state.group.sprint_reports = summary;
         state.group.sprint_reports_ready = Boolean(summary?.ready);
       }
+      state.tasksDirty = false;
+      syncDraftTasksFromGroup({ force: true });
       state.hint = summary?.ready
-        ? "All 3 sprint reports ready for exit interviews."
-        : `Sprint ${sprintNumber} uploaded.`;
+        ? "Sprint tasks verified earlier are cleared — confirm the updated task list."
+        : summary?.parsed
+          ? "All 3 PDFs parsed. Verify task owners below before exit interviews."
+          : `Sprint ${sprintNumber} uploaded.`;
       if (input) input.value = "";
     } catch (err) {
       state.error = err instanceof Error ? err.message : "Could not upload sprint report";
@@ -537,6 +794,70 @@
     $("groupMembersForm")?.addEventListener("submit", (e) => void onSaveMembers(e));
     $("groupRepoForm")?.addEventListener("submit", (e) => void onSaveRepo(e));
     $("groupResetPassword")?.addEventListener("click", () => void onResetPassword());
+    $("groupSprintTasksSave")?.addEventListener("click", () => void saveSprintTasks({ verify: false }));
+    $("groupSprintTasksVerify")?.addEventListener("click", () => void saveSprintTasks({ verify: true }));
+    $("groupSprintTaskAdd")?.addEventListener("click", () => {
+      const names = memberNames();
+      state.draftTasks = state.draftTasks.concat([
+        {
+          id: newDraftTaskId(),
+          sprint_number: 1,
+          section: "review",
+          owner: names[0] || "",
+          task_number: "",
+          title: "",
+          link: "",
+          status: "",
+          comments: "",
+          pr_urls: [],
+          is_implementation: true,
+        },
+      ]);
+      state.tasksDirty = true;
+      renderSprintTasks();
+    });
+    $("groupSprintTasks")?.addEventListener("click", (e) => {
+      const btn = e.target.closest?.(".sprint-task-remove");
+      if (!btn) return;
+      const index = Number(btn.dataset.index);
+      if (Number.isNaN(index)) return;
+      state.draftTasks = state.draftTasks.filter((_, i) => i !== index);
+      state.tasksDirty = true;
+      renderSprintTasks();
+    });
+    $("groupSprintTasks")?.addEventListener("input", (e) => {
+      const el = e.target;
+      const field = el?.dataset?.field;
+      const index = Number(el?.dataset?.index);
+      if (!field || Number.isNaN(index) || !state.draftTasks[index]) return;
+      if (field === "is_implementation") {
+        state.draftTasks[index].is_implementation = Boolean(el.checked);
+      } else if (field === "pr_urls") {
+        state.draftTasks[index].pr_urls = normalizePrUrls(el.value);
+      } else if (field === "sprint_number") {
+        state.draftTasks[index].sprint_number = Number(el.value) || 1;
+      } else if (field === "task_number") {
+        state.draftTasks[index].task_number = el.value;
+      } else {
+        state.draftTasks[index][field] = el.value;
+      }
+      state.tasksDirty = true;
+      const saveBtn = $("groupSprintTasksSave");
+      const verifiedBadge = $("groupSprintVerified");
+      if (saveBtn) saveBtn.disabled = state.busy || !state.draftTasks.length;
+      if (verifiedBadge) {
+        verifiedBadge.dataset.state = "missing";
+        verifiedBadge.textContent = "Unsaved";
+      }
+    });
+    $("groupSprintTasks")?.addEventListener("change", (e) => {
+      const el = e.target;
+      if (!el?.dataset?.field) return;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      if (el.dataset.field === "sprint_number" || el.dataset.field === "section") {
+        renderSprintTasks();
+      }
+    });
     for (let n = 1; n <= 3; n += 1) {
       $(`groupSprintChoose${n}`)?.addEventListener("click", () => {
         $(`groupSprintFile${n}`)?.click();
@@ -596,12 +917,23 @@
   async function mount({ serverRendered } = {}) {
     bind();
     if (serverRendered) {
-      // Password reset / repo setup use HTML forms; hydrate members + sprint uploads.
+      // Hydrate group + scenarios so render() does not wipe the server-rendered
+      // scenario <select> with an empty disabled list.
       try {
-        state.group = await global.SellmApi.myGroup();
+        const [group, scenarios] = await Promise.all([
+          global.SellmApi.myGroup(),
+          global.SellmApi.listScenarios().catch(() => []),
+        ]);
+        state.group = group;
+        state.scenarios = scenarios || [];
         syncFromGroup(state.group);
       } catch (_) {
         state.group = null;
+        try {
+          state.scenarios = await global.SellmApi.listScenarios();
+        } catch (_) {
+          state.scenarios = [];
+        }
       }
       if (state.group?.can_edit_members) {
         state.selected = (state.group.members || []).map((m) => ({

@@ -81,18 +81,50 @@ def seed_sprint_bundle(
     *,
     owners: list[str] | None = None,
     with_pr: bool = True,
+    tasks_verified: bool = True,
 ) -> SprintReportBundle:
-    owner = (owners or ["Alex Rivera"])[0]
-    reports = [ready_report(n, owner=owner, with_pr=with_pr) for n in (1, 2, 3)]
-    facts = rollup_facts(reports)
+    from uuid import uuid4
+
+    names = [n for n in (owners or ["Alex Rivera"]) if str(n).strip()] or ["Alex Rivera"]
+    reports = []
+    for n in (1, 2, 3):
+        owner = names[(n - 1) % len(names)]
+        report = ready_report(n, owner=owner, with_pr=with_pr)
+        for task in report["tasks"]:
+            task["id"] = str(uuid4())
+        reports.append(report)
+    from sqlalchemy.orm.attributes import flag_modified
+    from sqlmodel import select
+
+    facts = rollup_facts(
+        reports,
+        tasks_verified=tasks_verified,
+        tasks_verified_at=_utc() if tasks_verified else None,
+    )
+    status = (
+        SprintReportStatus.ready.value
+        if tasks_verified
+        else SprintReportStatus.incomplete.value
+    )
     with Session(engine) as db:
-        row = SprintReportBundle(
-            team_id=team_id,
-            status=SprintReportStatus.ready.value,
-            reports_json=reports,
-            facts_json=facts,
-        )
-        db.add(row)
+        row = db.exec(
+            select(SprintReportBundle).where(SprintReportBundle.team_id == team_id)
+        ).first()
+        if row is None:
+            row = SprintReportBundle(
+                team_id=team_id,
+                status=status,
+                reports_json=reports,
+                facts_json=facts,
+            )
+            db.add(row)
+        else:
+            row.status = status
+            row.reports_json = reports
+            row.facts_json = facts
+            flag_modified(row, "reports_json")
+            flag_modified(row, "facts_json")
+            db.add(row)
         db.commit()
         db.refresh(row)
         return row

@@ -2046,14 +2046,28 @@
     const warnings = (sprint?.pr_warnings || [])
       .map((w) => `<li>${escapeHtml(w)}</li>`)
       .join("");
+    const parsed = Boolean(sprint?.parsed);
+    const verified = Boolean(sprint?.tasks_verified);
+    const badge = ready ? "ready" : parsed ? "parsed · verify tasks" : "incomplete";
     return `
       <section class="surface" style="margin-top:16px;padding:12px;border:1px solid #e2e8f0;border-radius:10px;">
         <h3 style="margin:0 0 8px;font-size:14px;">Sprint reports
-          <span class="badge${ready ? "" : " admin"}" style="margin-left:8px;">${
-            ready ? "ready" : "incomplete"
-          }</span>
+          <span class="badge${ready ? "" : " admin"}" style="margin-left:8px;">${escapeHtml(
+            badge,
+          )}</span>
         </h3>
         <ul class="consent-checklist" id="adminSprintList" style="margin:0;">${rows}</ul>
+        ${
+          verified
+            ? `<p class="meta" style="margin:10px 0 0;">Tasks verified${
+                sprint?.tasks_verified_at
+                  ? ` · ${escapeHtml(String(sprint.tasks_verified_at))}`
+                  : ""
+              }</p>`
+            : parsed
+              ? `<p class="meta" style="margin:10px 0 0;">Parsed — students still need to confirm task owners on Group.</p>`
+              : ""
+        }
         ${
           warnings
             ? `<p class="meta" style="margin:10px 0 4px;">Warnings</p><ul class="consent-checklist">${warnings}</ul>`
